@@ -52,53 +52,121 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     assert(!hub.ignore_ok_until_release);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
 
-    // Fresh OK press inside Monopoly spins immediately.
+    // Fresh OK press inside Monopoly spins immediately (zero latency).
     btn_event_t ok_down2 = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 2000000 };
     hub_handle_button(&hub, &ok_down2, 2000);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
     assert(hub.app_ctx.monopoly.has_rolled);
+    assert(hub.app_ctx.monopoly.spinner.history.count == 0u);
+    assert(hub.session_rolls == 0u);
 
-    // Exit bar stays 0 before 350ms, rises between 350..1200ms, cancels cleanly at 800ms.
-    (void)hub_tick(&hub, 2300);
-    assert(hub.exit_hold_progress == 0.0f);
-    (void)hub_tick(&hub, 2775); // 775ms held => halfway (425/850 = 0.5)
+    // Exit bar stays 0 before 300ms; at 300ms+ holding OK cancels accidental spin cleanly!
+    (void)hub_tick(&hub, 2250);
+    assert(hub.exit_hold_progress == 0.0f && !hub.host_iface.exit_holding);
+    assert(hub_next_wakeup_ms(&hub, 2250) == 50);
+    (void)hub_tick(&hub, 2650); // 650ms held => halfway (350/700 = 0.5)
     assert(hub.exit_hold_progress > 0.45f && hub.exit_hold_progress < 0.55f);
-    btn_event_t ok_rel2 = { BTN_ID_OK, BTN_EV_RELEASE, 2800000 };
-    hub_handle_button(&hub, &ok_rel2, 2800);
-    assert(!hub.ok_held && hub.exit_hold_progress == 0.0f);
+    assert(hub.host_iface.exit_holding);
+    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
+    assert(!hub.app_ctx.monopoly.has_rolled);
+    assert(hub.app_ctx.monopoly.spinner.history.count == 0u);
+    assert(hub.session_rolls == 0u);
+    assert(s_last_sfx != SFX_LOCK_NORMAL && s_last_sfx != SFX_LOCK_HIGH &&
+           s_last_sfx != SFX_LOCK_JACKPOT && s_last_sfx != SFX_LOCK_ZERO);
+
+    btn_event_t ok_rel2 = { BTN_ID_OK, BTN_EV_RELEASE, 2700000 };
+    hub_handle_button(&hub, &ok_rel2, 2700);
+    assert(!hub.ok_held && hub.exit_hold_progress == 0.0f && !hub.host_iface.exit_holding);
+    assert(hub_consume_dirty(&hub));
     assert(hub.screen == HUB_SCREEN_APPLET);
 
-    // Full 1200ms hold exits cleanly to Home and isolates release.
-    btn_event_t ok_down3 = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 4000000 };
-    hub_handle_button(&hub, &ok_down3, 4000);
-    (void)hub_tick(&hub, 5200);
+    // Monopoly UP/DOWN short-press stays intentionally blank (no accidental switch, no volume change);
+    // 500ms long-press switches mode with SFX_MODE_SWITCH.
+    uint8_t vol_before = hub.volume_idx;
+    spinner_mode_t m0 = hub.app_ctx.monopoly.spinner.mode;
+    s_last_sfx = SFX_NONE;
+    btn_event_t ev_down_click = { BTN_ID_DOWN, BTN_EV_SHORT_CLICK, 2850000 };
+    btn_event_t ev_up_click   = { BTN_ID_UP,   BTN_EV_SHORT_CLICK, 2860000 };
+    hub_handle_button(&hub, &ev_down, 2800);
+    hub_handle_button(&hub, &ev_down_click, 2850);
+    hub_handle_button(&hub, &ev_up, 2860);
+    hub_handle_button(&hub, &ev_up_click, 2870);
+    assert(hub.app_ctx.monopoly.spinner.mode == m0);
+    assert(hub.volume_idx == vol_before);
+    assert(!hub.app_ctx.monopoly.mode_osd_active && !hub.vol_osd_active);
+    assert(s_last_sfx == SFX_NONE);
+
+    btn_event_t ev_down_long = { BTN_ID_DOWN, BTN_EV_LONG_PRESS, 2900000 };
+    hub_handle_button(&hub, &ev_down_long, 2900);
+    assert(hub.app_ctx.monopoly.spinner.mode == (spinner_mode_t)((m0 + 1) % SPINNER_MODE_COUNT));
+    assert(hub.volume_idx == vol_before);
+    assert(s_last_sfx == SFX_MODE_SWITCH);
+    assert(hub.app_ctx.monopoly.mode_osd_active);
+    // Zero-burn Mode OSD: hub_tick returns false while waiting, then dirties once on expiry.
+    assert(!hub_tick(&hub, 3200));
+    assert(hub.app_ctx.monopoly.mode_osd_active);
+    assert(!hub_tick(&hub, 4150));
+    assert(!hub.app_ctx.monopoly.mode_osd_active);
+    assert(hub_consume_dirty(&hub));
+
+    // Fair slam-stop: spin at 5000, tap OK at +150ms -> locks immediately to pre-sampled target!
+    btn_event_t ok_down3 = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 5000000 };
+    btn_event_t ok_rel3  = { BTN_ID_OK, BTN_EV_RELEASE,    5050000 };
+    hub_handle_button(&hub, &ok_down3, 5000);
+    uint8_t pre_target = hub.app_ctx.monopoly.spinner.target_value;
+    hub_handle_button(&hub, &ok_rel3, 5050);
+    btn_event_t ok_slam = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 5150000 };
+    hub_handle_button(&hub, &ok_slam, 5150);
+    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_LOCK_FX);
+    assert(hub.app_ctx.monopoly.spinner.display_value == pre_target);
+    assert(hub.app_ctx.monopoly.spinner.history.count == 1u);
+    assert(hub.session_rolls == 1u);
+    hub_handle_button(&hub, &ok_rel3, 5200);
+    // Immediate bounce within 150ms cooldown is ignored.
+    btn_event_t ok_bounce = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 5220000 };
+    hub_handle_button(&hub, &ok_bounce, 5220);
+    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_LOCK_FX);
+    hub_handle_button(&hub, &ok_rel3, 5250);
+
+    // Full 1000ms hold exits cleanly to Home and isolates release.
+    btn_event_t ok_down4 = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 6000000 };
+    hub_handle_button(&hub, &ok_down4, 6000);
+    assert(!hub_tick(&hub, 7000));
     assert(hub.screen == HUB_SCREEN_HOME);
     assert(s_last_sfx == SFX_HUB_EXIT);
     assert(hub.ignore_ok_until_release);
-    // Spurious OK press before release is ignored; releasing clears guard.
-    hub_handle_button(&hub, &ok_down3, 5250);
+    assert(hub.session_rolls == 1u); // Unpolluted by exit hold!
+    hub_handle_button(&hub, &ok_down4, 7050);
     assert(hub.screen == HUB_SCREEN_HOME);
-    btn_event_t ok_rel3 = { BTN_ID_OK, BTN_EV_RELEASE, 5300000 };
-    hub_handle_button(&hub, &ok_rel3, 5300);
+    btn_event_t ok_rel4 = { BTN_ID_OK, BTN_EV_RELEASE, 7100000 };
+    hub_handle_button(&hub, &ok_rel4, 7100);
     assert(!hub.ignore_ok_until_release);
 
-    // Enter Board Self-Test & confirm clean union state + SFX_DIAG_SCALE + volume adjust.
-    hub_handle_button(&hub, &ev_down, 6000);
+    // Enter Board Self-Test & confirm clean union state, SFX_DIAG_SCALE, and zero-burn volume OSD.
+    hub_handle_button(&hub, &ev_down, 8000);
     assert(hub.selected_idx == 1);
-    hub_handle_button(&hub, &ok_down, 6100);
+    hub_handle_button(&hub, &ok_down, 8100);
     assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == 1);
-    hub_handle_button(&hub, &ok_rel, 6150);
+    hub_handle_button(&hub, &ok_rel, 8150);
     assert(hub.app_ctx.diag.pulse_count == 0u);
-    hub_handle_button(&hub, &ok_down2, 6200);
+    hub_handle_button(&hub, &ok_down2, 8200);
     assert(hub.app_ctx.diag.pulse_count == 1u && s_last_sfx == SFX_DIAG_SCALE);
 
     uint8_t prev_vol = hub.volume_idx;
-    btn_event_t up_click = { BTN_ID_UP, BTN_EV_SHORT_CLICK, 6300000 };
-    hub_handle_button(&hub, &up_click, 6300);
+    btn_event_t up_press = { BTN_ID_UP, BTN_EV_PRESS_DOWN, 8300000 };
+    hub_handle_button(&hub, &up_press, 8300);
     assert(hub.volume_idx == prev_vol + 1u);
+    assert(s_last_sfx == SFX_VOL_STEP);
     assert(hub.vol_osd_active);
+    assert(hub_consume_dirty(&hub));
+    // OSD expiry wakes cleanly & sets dirty once.
+    (void)hub_tick(&hub, 8800);
+    assert(hub.vol_osd_active && !hub_consume_dirty(&hub));
+    assert(hub_next_wakeup_ms(&hub, 8800) == 700);
+    (void)hub_tick(&hub, 9600);
+    assert(!hub.vol_osd_active && hub_consume_dirty(&hub));
 
-    printf("[PASS] Hub lifecycle, union reset, hold-OK exit, release-isolation guard\n");
+    printf("[PASS] Hub lifecycle, exit-hold spin cancel, slam-stop, mode/vol routing & zero-burn OSD\n");
 }
 
 static void test_weight_distribution_and_physics(void) {
@@ -143,6 +211,24 @@ static void test_weight_distribution_and_physics(void) {
         }
         assert(locked && ticks >= 6 && ticks <= 18);
     }
+    // Verify Jackpot (12) LOCK_FX stays active for 850ms (> 425ms arpeggio).
+    {
+        spinner_t jsp;
+        spinner_init(&jsp, SPINNER_MODE_CYBER_0_12);
+        jsp.state = SPINNER_STATE_SPINNING;
+        jsp.target_value = 12u;
+        jsp.target_tier = SPINNER_TIER_JACKPOT;
+        jsp.reel_len = 5u;
+        jsp.reel[3] = 12u;
+        jsp.state_start_ms = 0u;
+        spinner_step_out_t lock_ev = spinner_slam_stop(&jsp, 100u);
+        assert(lock_ev.locked_now && lock_ev.locked_value == 12u && lock_ev.anim_active);
+        spinner_step_out_t mid = spinner_update(&jsp, 100u + 700u);
+        assert(mid.anim_active && jsp.state == SPINNER_STATE_LOCK_FX);
+        spinner_step_out_t done = spinner_update(&jsp, 100u + SPINNER_JACKPOT_FX_MS);
+        assert(!done.anim_active && jsp.state == SPINNER_STATE_IDLE);
+    }
+
     printf("[PASS] Monopoly 28-weight distribution (mean=%.4f) & 500ms physics\n", mean);
 }
 
@@ -174,7 +260,8 @@ static void test_synth_audio(void) {
     const sfx_id_t list[] = {
         SFX_RATCHET_TICK, SFX_LOCK_NORMAL, SFX_LOCK_HIGH,
         SFX_LOCK_JACKPOT, SFX_LOCK_ZERO, SFX_UI_CLICK,
-        SFX_HUB_ENTER, SFX_HUB_EXIT, SFX_DIAG_SCALE
+        SFX_HUB_ENTER, SFX_HUB_EXIT, SFX_DIAG_SCALE,
+        SFX_MODE_SWITCH, SFX_VOL_STEP
     };
     int16_t buf[512];
     for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); ++i) {
@@ -215,11 +302,27 @@ static void test_synth_audio(void) {
         synth_render(&syn, buf, 512);
         for (int f = 0; f < 512; ++f) assert(buf[f] == 0);
     }
+    // Verify muted SFX_VOL_STEP (speed < 0) also renders bounded and decays to exact 0.
+    synth_init(&syn, 75u);
+    synth_trigger(&syn, SFX_VOL_STEP, -1.0f);
+    {
+        int32_t peak = 0;
+        int64_t frames = 0;
+        while (synth_has_active_voices(&syn) && frames < SYNTH_SAMPLE_RATE_HZ) {
+            synth_render(&syn, buf, 512);
+            for (int f = 0; f < 512; ++f) {
+                int32_t a = abs((int)buf[f]);
+                if (a > peak) peak = a;
+            }
+            frames += 512;
+        }
+        assert(!synth_has_active_voices(&syn) && peak > 1000 && peak <= 32767);
+    }
     synth_init(&syn, 0u);
     synth_trigger(&syn, SFX_DIAG_SCALE, 1.0f);
     synth_render(&syn, buf, 512);
     for (int f = 0; f < 512; ++f) assert(buf[f] == 0);
-    printf("[PASS] synth audio DSP all 9 SFX + jackpot+ratchet stress bounded, zero silence, mute=0\n");
+    printf("[PASS] synth audio DSP all 11 SFX + jackpot+ratchet stress bounded, zero silence, mute=0\n");
 }
 
 static void check_string(const char *s) {
@@ -254,7 +357,7 @@ static void test_zh_glyphs_and_bezel_mask(void) {
         "上下切换 确定进入", "返回首页",
         "均匀", "单骰",
         "按确定摇步数", "摇号中", "原地不动", "前进", "最大", "步",
-        "记录", "音量", "静音",
+        "记录", "音量", "静音", "长按上下切模式", "上下调音量",
         "按键", "松开", "上键", "下键", "确定",
         "电池", "未检测", "喇叭", "按确定试音",
         "屏幕", "红", "绿", "蓝", "白", "长按确定返回",
@@ -367,14 +470,14 @@ static void test_power_states_and_wake_swallow(void) {
     hub_handle_button(&hub, &ok_down, 20000);
     assert(hub.power_state == HUB_PWR_ACTIVE);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
-    assert(hub.session_rolls == 1u);
     hub_handle_button(&hub, &ok_rel, 20050);
     // Active spin keeps device awake and resets idle timer.
     assert(hub_tick(&hub, 20200));
     assert(hub.power_state == HUB_PWR_ACTIVE);
-    // Finish spin + lock_fx.
+    // Finish spin + lock_fx (jackpot can last 850ms).
     (void)hub_tick(&hub, 20600);
-    (void)hub_tick(&hub, 21100);
+    assert(hub.session_rolls == 1u);
+    (void)hub_tick(&hub, 21600);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
 
     // Advance 120s idle -> SLEEP (0%).
@@ -399,9 +502,12 @@ static void test_power_states_and_wake_swallow(void) {
     assert(hub.wake_swallow_btn == -1);
     assert(hub.session_rolls == rolls_before);
 
-    // Subsequent fresh OK press spins normally.
+    // Subsequent fresh OK tap spins normally; session_rolls increments when locked.
     hub_handle_button(&hub, &ok_down, 201000);
+    hub_handle_button(&hub, &ok_rel, 201060);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
+    assert(hub.session_rolls == rolls_before);
+    (void)hub_tick(&hub, 201550);
     assert(hub.session_rolls == rolls_before + 1u);
 
     // Verify board_diag passive 20Hz polling does NOT prevent dim/sleep.

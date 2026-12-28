@@ -260,45 +260,67 @@ void ui_draw_header_bar_row(rgb_t *row, int y, rgb_t bar_color, rgb_t dim_color,
         }
     }
 
-    // Volume mini bars (x=144..159, y=18..28)
-    if (y >= 18 && y <= 28) {
-        const int bar_x0 = 144;
+    // Crisp pixel speaker + 3 curved sound-wave arcs (x=142..158, y=19..27)
+    if (y >= 19 && y <= 27) {
+        static const char *const spk_rows[9] = {
+            ".....XX",
+            "....XXX",
+            "XXXXXXX",
+            "XXXXXXX",
+            "XXXXXXX",
+            "XXXXXXX",
+            "XXXXXXX",
+            "....XXX",
+            ".....XX",
+        };
+        const int ly = y - 19;
+        const char *sr = spk_rows[ly];
+        for (int sx = 0; sx < 7; ++sx) {
+            if (sr[sx] == 'X') ui_put_px(row, 142 + sx, white, 255);
+        }
+
         if (volume_pct == 0u) {
-            int ly = y - 19;
-            if (ly >= 0 && ly <= 8) {
-                ui_put_px(row, bar_x0 + 3 + ly, FC_GOLD_HI, 255);
-                ui_put_px(row, bar_x0 + 4 + ly, FC_GOLD_HI, 255);
-                ui_put_px(row, bar_x0 + 11 - ly, FC_GOLD_HI, 255);
-                ui_put_px(row, bar_x0 + 10 - ly, FC_GOLD_HI, 255);
-            }
-        } else {
-            int active_bars = (volume_pct >= 90u) ? 4 :
-                              (volume_pct >= 60u) ? 3 :
-                              (volume_pct >= 35u) ? 2 : 1;
-            for (int b = 0; b < 4; ++b) {
-                int bh = 3 + b * 2;
-                int top = 28 - bh;
-                int bx = bar_x0 + b * 4;
-                rgb_t bc = (b < active_bars) ? white : dim_color;
-                if (y >= top && y <= 28) {
-                    ui_put_px(row, bx, bc, 255);
-                    ui_put_px(row, bx + 1, bc, 255);
+            // Clear muted X in gold beside the speaker cone (x=152..158, y=20..26).
+            if (y >= 20 && y <= 26) {
+                int d = abs(y - 23);
+                ui_put_px(row, 155 - d, FC_GOLD_HI, 255);
+                ui_put_px(row, 155 + d, FC_GOLD_HI, 255);
+                if (d > 0) {
+                    ui_put_px(row, 154 - d, FC_GOLD_HI, 255);
+                    ui_put_px(row, 156 + d, FC_GOLD_HI, 255);
                 }
             }
+        } else {
+            rgb_t w1 = white;
+            rgb_t w2 = (volume_pct >= 40u) ? white : dim_color;
+            rgb_t w3 = (volume_pct >= 75u) ? white : dim_color;
+            // Wave 1 (y=21..25)
+            if (y == 21 || y == 25) ui_put_px(row, 151, w1, 255);
+            else if (y >= 22 && y <= 24) ui_put_px(row, 152, w1, 255);
+            // Wave 2 (y=20..26)
+            if (y == 20 || y == 26) ui_put_px(row, 153, w2, 255);
+            else if (y == 21 || y == 25) ui_put_px(row, 154, w2, 255);
+            else if (y >= 22 && y <= 24) ui_put_px(row, 155, w2, 255);
+            // Wave 3 (y=19..27)
+            if (y == 19 || y == 27) ui_put_px(row, 156, w3, 255);
+            else if (y == 20 || y == 26) ui_put_px(row, 157, w3, 255);
+            else if (y >= 21 && y <= 25) ui_put_px(row, 158, w3, 255);
         }
     }
 
-    // Battery icon (x=168..187, y=18..28)
+    // Battery icon (x=168..187, y=18..28) with low-battery (<=15%) gold alert
+    const bool low_batt = (battery_pct >= 0 && battery_pct <= 15);
+    const rgb_t batt_fg = low_batt ? FC_GOLD_HI : white;
     if (y >= 18 && y <= 28) {
         int bx0 = 168, bx1 = 187, by0 = 18, by1 = 28;
         if (y == by0 || y == by1) {
-            ui_draw_hline(row, bx0, bx1, white, 255);
+            ui_draw_hline(row, bx0, bx1, batt_fg, 255);
         } else {
-            ui_put_px(row, bx0, white, 255);
-            ui_put_px(row, bx1, white, 255);
+            ui_put_px(row, bx0, batt_fg, 255);
+            ui_put_px(row, bx1, batt_fg, 255);
             if (y >= 21 && y <= 25) {
-                ui_put_px(row, bx1 + 1, white, 255);
-                ui_put_px(row, bx1 + 2, white, 255);
+                ui_put_px(row, bx1 + 1, batt_fg, 255);
+                ui_put_px(row, bx1 + 2, batt_fg, 255);
             }
             if (battery_pct >= 0 && y >= by0 + 2 && y <= by1 - 2) {
                 int fw = (battery_pct * 15 + 50) / 100;
@@ -316,7 +338,7 @@ void ui_draw_header_bar_row(rgb_t *row, int y, rgb_t bar_color, rgb_t dim_color,
         if (battery_pct >= 0 && battery_pct <= 100) {
             char bat_buf[4];
             fmt_u8_dec((uint8_t)battery_pct, bat_buf);
-            ui_draw_mixed_text_row(row, y, 193, 15, bat_buf, 1, white, 255);
+            ui_draw_mixed_text_row(row, y, 193, 15, bat_buf, 1, batt_fg, 255);
         } else {
             ui_draw_mixed_text_row(row, y, 193, 15, "--", 1, FC_GOLD_HI, 220);
         }

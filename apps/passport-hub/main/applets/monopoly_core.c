@@ -200,6 +200,47 @@ uint8_t spinner_trigger_spin(spinner_t *sp, hub_rng_t *rng, uint32_t now_ms) {
     return target;
 }
 
+void spinner_cancel_spin(spinner_t *sp, uint8_t restore_value) {
+    const uint8_t min_v = spinner_mode_min_value(sp->mode);
+    const uint8_t max_v = spinner_mode_max_value(sp->mode);
+    if (restore_value < min_v) restore_value = min_v;
+    if (restore_value > max_v) restore_value = max_v;
+
+    sp->state = SPINNER_STATE_IDLE;
+    sp->reel_len = 3u;
+    sp->reel[0] = (restore_value > min_v) ? (uint8_t)(restore_value - 1u) : max_v;
+    sp->reel[1] = restore_value;
+    sp->reel[2] = (restore_value < max_v) ? (uint8_t)(restore_value + 1u) : min_v;
+    sp->pos = 1.0f;
+    sp->speed_norm = 0.0f;
+    sp->lock_progress = 1.0f;
+    sp->display_value = restore_value;
+    sp->target_value = restore_value;
+    sp->target_tier = spinner_classify_tier(sp->mode, restore_value);
+    sp->last_crossed_slot = 1;
+}
+
+spinner_step_out_t spinner_slam_stop(spinner_t *sp, uint32_t now_ms) {
+    spinner_step_out_t out;
+    memset(&out, 0, sizeof(out));
+    if (sp->state != SPINNER_STATE_SPINNING) return out;
+
+    const uint8_t target_idx = (uint8_t)(sp->reel_len - 2u);
+    sp->pos = (float)target_idx;
+    sp->display_value = sp->target_value;
+    sp->speed_norm = 0.0f;
+    sp->state = SPINNER_STATE_LOCK_FX;
+    sp->state_start_ms = now_ms;
+    sp->lock_progress = 0.0f;
+    spinner_history_push(&sp->history, sp->target_value, sp->target_tier);
+
+    out.locked_now = true;
+    out.locked_tier = sp->target_tier;
+    out.locked_value = sp->target_value;
+    out.anim_active = true;
+    return out;
+}
+
 spinner_step_out_t spinner_update(spinner_t *sp, uint32_t now_ms) {
     spinner_step_out_t out;
     memset(&out, 0, sizeof(out));
@@ -262,7 +303,10 @@ spinner_step_out_t spinner_update(spinner_t *sp, uint32_t now_ms) {
         return out;
     }
 
-    if (elapsed >= SPINNER_LOCK_FX_MS) {
+    const uint32_t fx_dur = (sp->target_tier == SPINNER_TIER_JACKPOT)
+                            ? SPINNER_JACKPOT_FX_MS
+                            : SPINNER_LOCK_FX_MS;
+    if (elapsed >= fx_dur) {
         sp->state = SPINNER_STATE_IDLE;
         sp->lock_progress = 1.0f;
         sp->pos = (float)target_idx;
@@ -271,7 +315,7 @@ spinner_step_out_t spinner_update(spinner_t *sp, uint32_t now_ms) {
         return out;
     }
 
-    sp->lock_progress = (float)elapsed / (float)SPINNER_LOCK_FX_MS;
+    sp->lock_progress = (float)elapsed / (float)fx_dur;
     sp->pos = (float)target_idx;
     sp->speed_norm = 0.0f;
     sp->display_value = sp->target_value;

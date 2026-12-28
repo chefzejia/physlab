@@ -31,6 +31,7 @@ typedef enum {
 #define SPINNER_SPIN_DURATION_MS  500u
 #define SPINNER_EASE_DURATION_MS  460u
 #define SPINNER_LOCK_FX_MS        380u
+#define SPINNER_JACKPOT_FX_MS     850u
 #define SPINNER_HISTORY_CAP       5u
 #define SPINNER_MAX_REEL_SLOTS    20u
 
@@ -86,6 +87,8 @@ typedef struct {
 void spinner_init(spinner_t *sp, spinner_mode_t mode);
 void spinner_set_mode(spinner_t *sp, spinner_mode_t mode);
 uint8_t spinner_trigger_spin(spinner_t *sp, hub_rng_t *rng, uint32_t now_ms);
+void spinner_cancel_spin(spinner_t *sp, uint8_t restore_value);
+spinner_step_out_t spinner_slam_stop(spinner_t *sp, uint32_t now_ms);
 spinner_step_out_t spinner_update(spinner_t *sp, uint32_t now_ms);
 
 #ifdef __cplusplus

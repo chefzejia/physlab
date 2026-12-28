@@ -258,15 +258,20 @@ static void host_play_sfx(void *user, sfx_id_t id, float speed) {
 
 static void host_adjust_volume(void *user, int delta_steps) {
     hub_t *hub = (hub_t *)user;
-    int next = (int)hub->volume_idx + delta_steps;
+    int prev = (int)hub->volume_idx;
+    int next = prev + delta_steps;
     if (next < 0) next = 0;
     if (next >= (int)HUB_VOLUME_STEPS) next = (int)HUB_VOLUME_STEPS - 1;
     hub->volume_idx = (uint8_t)next;
     hub->host_iface.volume_pct = hub_volume_from_index(hub->volume_idx);
     hub->vol_osd_active = true;
     hub->vol_osd_until_ms = 0u; // Stamped in hub_handle_button / hub_tick
+    hub->ui_dirty = true;
     hub->prefs_dirty = true;
-    emit_sfx(hub, SFX_UI_CLICK, 0.7f);
+    float sfx_param = (next == 0 || next == prev)
+                      ? -1.0f
+                      : ((float)next / (float)(HUB_VOLUME_STEPS - 1u));
+    emit_sfx(hub, SFX_VOL_STEP, sfx_param);
 }
 
 static void host_save_monopoly_mode(void *user, uint8_t mode_idx) {
@@ -276,6 +281,16 @@ static void host_save_monopoly_mode(void *user, uint8_t mode_idx) {
         hub->host_iface.monopoly_mode_pref = mode_idx;
         hub->prefs_dirty = true;
     }
+}
+
+static void host_record_roll(void *user) {
+    hub_t *hub = (hub_t *)user;
+    hub->session_rolls++;
+}
+
+static void host_request_redraw(void *user) {
+    hub_t *hub = (hub_t *)user;
+    hub->ui_dirty = true;
 }
 
 const physlab_applet_t *hub_get_applet(uint8_t idx) {
@@ -309,6 +324,8 @@ void hub_init(hub_t *hub, uint8_t saved_applet_idx, uint8_t saved_vol_idx,
     hub->host_iface.play_sfx = host_play_sfx;
     hub->host_iface.adjust_volume = host_adjust_volume;
     hub->host_iface.save_monopoly_mode = host_save_monopoly_mode;
+    hub->host_iface.record_roll = host_record_roll;
+    hub->host_iface.request_redraw = host_request_redraw;
     hub->host_iface.user = hub;
 }
 
@@ -329,8 +346,10 @@ static void enter_selected_applet(hub_t *hub, uint32_t now_ms) {
     hub->active_idx = hub->selected_idx;
     hub->screen = HUB_SCREEN_APPLET;
     hub->ok_held = false;
+    hub->host_iface.exit_holding = false;
     hub->exit_hold_progress = 0.0f;
     hub->vol_osd_active = false;
+    hub->ui_dirty = true;
     // Release-isolation guard: swallow OK events until this entering press releases.
     hub->ignore_ok_until_release = true;
     hub->prefs_dirty = true;
@@ -347,8 +366,10 @@ static void exit_to_home(hub_t *hub, uint32_t now_ms) {
     if (app->on_exit) app->on_exit(&hub->app_ctx, &hub->host_iface);
     hub->screen = HUB_SCREEN_HOME;
     hub->ok_held = false;
+    hub->host_iface.exit_holding = false;
     hub->exit_hold_progress = 0.0f;
     hub->vol_osd_active = false;
+    hub->ui_dirty = true;
     // Release-isolation guard: releasing OK after exiting must not re-enter an applet.
     hub->ignore_ok_until_release = true;
     hub->prefs_dirty_ms = now_ms;
@@ -410,13 +431,14 @@ void hub_handle_button(hub_t *hub, const btn_event_t *ev, uint32_t now_ms) {
         if (ev->type == BTN_EV_PRESS_DOWN) {
             hub->ok_held = true;
             hub->ok_hold_start_ms = now_ms;
+            hub->host_iface.exit_holding = false;
             hub->exit_hold_progress = 0.0f;
-            if (hub->active_idx == 0u) {
-                hub->session_rolls++;
-            }
         } else if (ev->type == BTN_EV_RELEASE) {
+            bool had_bar = (hub->exit_hold_progress > 0.0f);
             hub->ok_held = false;
+            hub->host_iface.exit_holding = false;
             hub->exit_hold_progress = 0.0f;
+            if (had_bar) hub->ui_dirty = true;
         }
     }
 
@@ -446,9 +468,7 @@ bool hub_tick(hub_t *hub, uint32_t now_ms) {
     if (hub->vol_osd_active) {
         if ((int32_t)(hub->vol_osd_until_ms - now_ms) <= 0) {
             hub->vol_osd_active = false;
-        } else {
-            anim = true;
-            hub->last_activity_ms = now_ms;
+            hub->ui_dirty = true;
         }
     }
 
@@ -458,16 +478,20 @@ bool hub_tick(hub_t *hub, uint32_t now_ms) {
             uint32_t held_ms = now_ms - hub->ok_hold_start_ms;
             if (held_ms >= HUB_EXIT_HOLD_MS) {
                 exit_to_home(hub, now_ms);
-                return true;
+                return false;
             }
             if (held_ms >= HUB_EXIT_SHOW_MS) {
+                hub->host_iface.exit_holding = true;
                 hub->exit_hold_progress = (float)(held_ms - HUB_EXIT_SHOW_MS) /
                                           (float)(HUB_EXIT_HOLD_MS - HUB_EXIT_SHOW_MS);
                 if (hub->exit_hold_progress > 1.0f) hub->exit_hold_progress = 1.0f;
+                anim = true;
             } else {
+                hub->host_iface.exit_holding = false;
                 hub->exit_hold_progress = 0.0f;
             }
-            anim = true;
+        } else {
+            hub->host_iface.exit_holding = false;
         }
 
         const physlab_applet_t *app = hub_get_applet(hub->active_idx);
@@ -488,6 +512,7 @@ bool hub_tick(hub_t *hub, uint32_t now_ms) {
     if (idle_ms >= HUB_IDLE_SLEEP_MS) {
         hub->power_state = HUB_PWR_SLEEP;
         hub->ok_held = false;
+        hub->host_iface.exit_holding = false;
         hub->exit_hold_progress = 0.0f;
         return false;
     } else if (idle_ms >= HUB_IDLE_DIM_MS) {
@@ -499,6 +524,35 @@ bool hub_tick(hub_t *hub, uint32_t now_ms) {
     return anim;
 }
 
+bool hub_consume_dirty(hub_t *hub) {
+    if (!hub || !hub->ui_dirty) return false;
+    hub->ui_dirty = false;
+    return true;
+}
+
+int32_t hub_next_wakeup_ms(const hub_t *hub, uint32_t now_ms) {
+    if (!hub || hub->power_state == HUB_PWR_SLEEP) return -1;
+    int32_t best = -1;
+
+    if (hub->vol_osd_active) {
+        int32_t rem = (int32_t)(hub->vol_osd_until_ms - now_ms);
+        if (rem < 0) rem = 0;
+        if (best < 0 || rem < best) best = rem;
+    }
+    if (hub->screen == HUB_SCREEN_APPLET && hub->active_idx == 0u &&
+        hub->app_ctx.monopoly.mode_osd_active) {
+        int32_t rem = (int32_t)(hub->app_ctx.monopoly.mode_osd_until_ms - now_ms);
+        if (rem < 0) rem = 0;
+        if (best < 0 || rem < best) best = rem;
+    }
+    if (hub->screen == HUB_SCREEN_APPLET && hub->ok_held && !hub->host_iface.exit_holding) {
+        int32_t rem = (int32_t)(hub->ok_hold_start_ms + HUB_EXIT_SHOW_MS - now_ms);
+        if (rem < 0) rem = 0;
+        if (best < 0 || rem < best) best = rem;
+    }
+    return best;
+}
+
 void hub_render_strip(const hub_t *hub, uint32_t now_ms, int y0, int y1,
                       uint16_t *dst, bool swap_bytes) {
     hub_render_ctx_t rctx;
@@ -506,11 +560,7 @@ void hub_render_strip(const hub_t *hub, uint32_t now_ms, int y0, int y1,
     rctx.exit_hold_progress = hub->exit_hold_progress;
     rctx.anim_time_ms = now_ms;
     rctx.telemetry = hub->telemetry;
-    rctx.osd_vol_alpha = 0u;
-    if (hub->vol_osd_active && (int32_t)(hub->vol_osd_until_ms - now_ms) > 0) {
-        uint32_t rem = hub->vol_osd_until_ms - now_ms;
-        rctx.osd_vol_alpha = (rem < 260u) ? (uint8_t)((rem * 255u) / 260u) : 255u;
-    }
+    rctx.osd_vol_alpha = hub->vol_osd_active ? 255u : 0u;
 
     if (hub->screen == HUB_SCREEN_HOME) {
         hub_ui_render_home_strip(hub->selected_idx, &rctx, y0, y1, dst, swap_bytes);

@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MODE_OSD_MS  1200u
+#define MODE_OSD_MS         1200u
+#define SLAM_STOP_MIN_MS    80u
+#define RELOCK_COOLDOWN_MS  150u
 
 static rgb_t tier_fill_color(spinner_tier_t tier) {
     switch (tier) {
@@ -50,24 +52,43 @@ static void monopoly_on_button(void *vctx, hub_host_t *host,
                                const btn_event_t *ev, uint32_t now_ms) {
     monopoly_app_ctx_t *ctx = (monopoly_app_ctx_t *)vctx;
     if (ev->id == BTN_ID_OK && ev->type == BTN_EV_PRESS_DOWN) {
+        if (ctx->spinner.state == SPINNER_STATE_SPINNING) {
+            // Fair slam-stop: target was already sampled at t=0; lock immediately.
+            if (now_ms - ctx->spinner.state_start_ms >= SLAM_STOP_MIN_MS) {
+                spinner_step_out_t step = spinner_slam_stop(&ctx->spinner, now_ms);
+                if (step.locked_now) {
+                    ctx->last_lock_ms = now_ms;
+                    ctx->has_locked_once = true;
+                    if (host->record_roll) host->record_roll(host->user);
+                    host->play_sfx(host->user, sfx_for_tier(step.locked_tier), 1.0f);
+                }
+            }
+            return;
+        }
+        if (ctx->has_locked_once && (now_ms - ctx->last_lock_ms < RELOCK_COOLDOWN_MS)) {
+            return;
+        }
+        ctx->pre_spin_has_rolled = ctx->has_rolled;
+        ctx->pre_spin_value = ctx->spinner.display_value;
         hub_rng_mix_u64(host->rng, (uint64_t)ev->timestamp_us ^ ((uint64_t)now_ms << 21));
         (void)spinner_trigger_spin(&ctx->spinner, host->rng, now_ms);
         ctx->has_rolled = true;
         ctx->mode_osd_active = false;
         host->play_sfx(host->user, SFX_RATCHET_TICK, 1.0f);
-    } else if (ev->type == BTN_EV_SHORT_CLICK &&
-               (ev->id == BTN_ID_UP || ev->id == BTN_ID_DOWN)) {
-        host->adjust_volume(host->user, (ev->id == BTN_ID_UP) ? 1 : -1);
     } else if (ev->type == BTN_EV_LONG_PRESS &&
                (ev->id == BTN_ID_UP || ev->id == BTN_ID_DOWN)) {
+        // Low-frequency mode switch lives behind 500ms long-press; short-press stays blank
+        // to prevent accidental mid-game switches (volume lives in Hardware Diag).
         int dir = (ev->id == BTN_ID_UP) ? -1 : 1;
         int next_m = ((int)ctx->spinner.mode + dir + (int)SPINNER_MODE_COUNT) % (int)SPINNER_MODE_COUNT;
         spinner_set_mode(&ctx->spinner, (spinner_mode_t)next_m);
         ctx->has_rolled = false;
+        ctx->has_locked_once = false;
         ctx->mode_osd_active = true;
         ctx->mode_osd_until_ms = now_ms + MODE_OSD_MS;
         host->save_monopoly_mode(host->user, (uint8_t)next_m);
-        host->play_sfx(host->user, SFX_UI_CLICK, 1.0f);
+        if (host->request_redraw) host->request_redraw(host->user);
+        host->play_sfx(host->user, SFX_MODE_SWITCH, 1.0f);
     }
 }
 
@@ -75,12 +96,18 @@ static bool monopoly_on_tick(void *vctx, hub_host_t *host, uint32_t now_ms) {
     monopoly_app_ctx_t *ctx = (monopoly_app_ctx_t *)vctx;
     bool anim = false;
 
-    if (ctx->mode_osd_active) {
-        if ((int32_t)(ctx->mode_osd_until_ms - now_ms) <= 0) {
-            ctx->mode_osd_active = false;
-        } else {
-            anim = true;
-        }
+    // One-shot Mode OSD expiry: zero wasted 60 FPS frames while visible.
+    if (ctx->mode_osd_active && (int32_t)(ctx->mode_osd_until_ms - now_ms) <= 0) {
+        ctx->mode_osd_active = false;
+        if (host->request_redraw) host->request_redraw(host->user);
+    }
+
+    // Abort accidental spin if user holds OK to return Home.
+    if (host->exit_holding && ctx->spinner.state == SPINNER_STATE_SPINNING) {
+        spinner_cancel_spin(&ctx->spinner, ctx->pre_spin_value);
+        ctx->has_rolled = ctx->pre_spin_has_rolled;
+        if (host->request_redraw) host->request_redraw(host->user);
+        return false;
     }
 
     if (ctx->spinner.state != SPINNER_STATE_IDLE) {
@@ -89,6 +116,9 @@ static bool monopoly_on_tick(void *vctx, hub_host_t *host, uint32_t now_ms) {
             host->play_sfx(host->user, SFX_RATCHET_TICK, step.tick_speed);
         }
         if (step.locked_now) {
+            ctx->last_lock_ms = now_ms;
+            ctx->has_locked_once = true;
+            if (host->record_roll) host->record_roll(host->user);
             host->play_sfx(host->user, sfx_for_tier(step.locked_tier), 1.0f);
         }
         anim = anim || step.anim_active;
@@ -137,11 +167,7 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
                                display_tier == SPINNER_TIER_JACKPOT);
     bool blink_alt = ((rctx->anim_time_ms / 180u) & 1u) != 0u;
 
-    uint8_t mode_osd_alpha = 0u;
-    if (ctx->mode_osd_active && (int32_t)(ctx->mode_osd_until_ms - rctx->anim_time_ms) > 0) {
-        uint32_t rem = ctx->mode_osd_until_ms - rctx->anim_time_ms;
-        mode_osd_alpha = (rem < 260u) ? (uint8_t)((rem * 255u) / 260u) : 255u;
-    }
+    uint8_t mode_osd_alpha = ctx->mode_osd_active ? 255u : 0u;
 
     // Prepare clean result / hint badge text (zero jargon)
     char badge_buf[32];
@@ -220,12 +246,17 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
     const int bw = ui_measure_mixed_text(badge_buf, 1) + 26;
     const int bx0 = 118 - bw / 2;
     const int bx1 = bx0 + bw - 1;
+    const bool show_empty_hint = (!ctx->has_rolled && sp->history.count == 0u);
+    const char *hint_l1 = "长按上下切模式";
+    const char *hint_l2 = "长按确定返回";
+    const int hint_l1_w = show_empty_hint ? ui_measure_mixed_text(hint_l1, 1) : 0;
+    const int hint_l2_w = show_empty_hint ? ui_measure_mixed_text(hint_l2, 1) : 0;
     const char *hist_lbl = "记录";
-    const int hist_lbl_w = (y1 > 244 && y0 <= 262) ? ui_measure_mixed_text(hist_lbl, 1) : 0;
+    const int hist_lbl_w = (!show_empty_hint && y1 > 244 && y0 <= 262) ? ui_measure_mixed_text(hist_lbl, 1) : 0;
 
     char hist_num[SPINNER_HISTORY_CAP][4];
     int hist_nw[SPINNER_HISTORY_CAP] = {0};
-    if (y1 > 269 && y0 <= 299) {
+    if (!show_empty_hint && y1 > 269 && y0 <= 299) {
         for (int i = 0; i < (int)sp->history.count && i < (int)SPINNER_HISTORY_CAP; ++i) {
             uint8_t v = sp->history.entries[i].value;
             if (v >= 10u) {
@@ -309,8 +340,14 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
             ui_draw_mixed_text_row(row, y, bx0 + 13, 201, badge_buf, 1, badge_txt, 255);
         }
 
-        // History section: "记录" + 5 tactile rounded tiles
-        if (y >= 244 && y <= 262) {
+        // Bottom area: concise operation hint before first roll, or 5-roll history after.
+        if (show_empty_hint) {
+            if (y >= 249 && y <= 266) {
+                ui_draw_mixed_text_row(row, y, (UI_SCREEN_W - hint_l1_w) / 2, 249, hint_l1, 1, FC_SLATE_INK, 255);
+            } else if (y >= 272 && y <= 289) {
+                ui_draw_mixed_text_row(row, y, (UI_SCREEN_W - hint_l2_w) / 2, 272, hint_l2, 1, FC_SLATE_INK, 255);
+            }
+        } else if (y >= 244 && y <= 262) {
             if (y == 252 || y == 253) {
                 ui_draw_hline(row, 28, 92, FC_INK, 255);
                 ui_draw_hline(row, 148, 212, FC_INK, 255);

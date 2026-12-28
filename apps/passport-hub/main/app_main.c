@@ -235,7 +235,7 @@ void app_main(void) {
             next_anim_frame_ms = 0u;
             int32_t to_log = (int32_t)(last_batt_log_ms + BATT_LOG_INTERVAL_MS - t);
             wait_ticks = clamp_wait_ms(to_log, pdMS_TO_TICKS(10000));
-        } else if (s_hub.ok_held || (anim_active && !in_diag)) {
+        } else if ((s_hub.exit_hold_progress > 0.0f) || (anim_active && !in_diag)) {
             if (next_anim_frame_ms == 0u) {
                 wait_ticks = 0;
             } else {
@@ -245,13 +245,23 @@ void app_main(void) {
         } else if (in_diag) {
             next_anim_frame_ms = 0u;
             wait_ticks = pdMS_TO_TICKS(FRAME_DIAG_MS);
+            int32_t to_evt = hub_next_wakeup_ms(&s_hub, t);
+            if (to_evt >= 0) {
+                TickType_t et = (to_evt == 0) ? 0 : clamp_wait_ms(to_evt, wait_ticks);
+                if (et < wait_ticks) wait_ticks = et;
+            }
         } else {
             next_anim_frame_ms = 0u;
-            // Wake on next idle power transition, NVS save, or battery refresh.
+            // Wake on next idle power transition, OSD/exit timer, NVS save, or battery refresh.
             uint32_t idle_target = (s_hub.power_state == HUB_PWR_ACTIVE)
                                    ? (s_hub.last_activity_ms + HUB_IDLE_DIM_MS)
                                    : (s_hub.last_activity_ms + HUB_IDLE_SLEEP_MS);
             wait_ticks = clamp_wait_ms((int32_t)(idle_target - t), pdMS_TO_TICKS(BATT_REFRESH_MS));
+            int32_t to_evt = hub_next_wakeup_ms(&s_hub, t);
+            if (to_evt >= 0) {
+                TickType_t et = (to_evt == 0) ? 0 : clamp_wait_ms(to_evt, wait_ticks);
+                if (et < wait_ticks) wait_ticks = et;
+            }
             int32_t to_batt = (int32_t)(last_batt_ms + BATT_REFRESH_MS - t);
             TickType_t bt = clamp_wait_ms(to_batt, wait_ticks);
             if (bt < wait_ticks) wait_ticks = bt;
@@ -313,6 +323,9 @@ void app_main(void) {
         }
 
         bool still_anim = hub_tick(&s_hub, t);
+        if (hub_consume_dirty(&s_hub) && s_hub.power_state != HUB_PWR_SLEEP) {
+            need_redraw = true;
+        }
         if (still_anim || anim_active) {
             if (s_hub.power_state != HUB_PWR_SLEEP) need_redraw = true;
         }

@@ -14,8 +14,8 @@ extern "C" {
 #define HUB_DEFAULT_VOL_IDX   4u // 75%
 
 // --- Hold-OK Exit Timing ---
-#define HUB_EXIT_SHOW_MS      350u
-#define HUB_EXIT_HOLD_MS      1200u
+#define HUB_EXIT_SHOW_MS      300u
+#define HUB_EXIT_HOLD_MS      1000u
 
 // --- 3-Stage Power-Saving Backlight & Sleep ---
 #define HUB_BL_ACTIVE_PCT     65u
@@ -117,10 +117,13 @@ struct hub_host {
     uint8_t volume_pct;
     uint8_t monopoly_mode_pref; // Saved mode index for Monopoly cartridge
     bool prefs_dirty;
+    bool exit_holding; // True while holding OK past HUB_EXIT_SHOW_MS to return Home
 
     void (*play_sfx)(void *user, sfx_id_t id, float speed_0_to_1);
     void (*adjust_volume)(void *user, int delta_steps);
     void (*save_monopoly_mode)(void *user, uint8_t mode_idx);
+    void (*record_roll)(void *user);
+    void (*request_redraw)(void *user);
     void *user;
 };
 

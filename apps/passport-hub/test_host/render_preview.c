@@ -43,10 +43,10 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof(path), "%s/fc_01_home_monopoly.ppm", out_dir);
     write_ppm(path, &hub, 100);
 
-    // 2. Hub Home — 硬件检测
+    // 2. Hub Home — 硬件检测 (muted speaker icon & low-battery gold alert showcase)
     hub.selected_idx = 1;
-    hub.volume_idx = 6;
-    tel.battery_pct = 100;
+    hub.volume_idx = 0; // muted -> speaker + X
+    tel.battery_pct = 12; // <=15% -> gold alert
     hub_set_telemetry(&hub, &tel);
     snprintf(path, sizeof(path), "%s/fc_02_home_diag.ppm", out_dir);
     write_ppm(path, &hub, 100);
@@ -83,16 +83,14 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof(path), "%s/fc_04_mono_12_exit.ppm", out_dir);
     write_ppm(path, &hub, 400);
 
-    // 5. 大富翁 — 0 原地不动 + 音量 OSD
+    // 5. 大富翁 — 初次进入空历史操作提示 + 模式弹窗
     hub.exit_hold_progress = 0.0f;
-    hub.vol_osd_active = true;
-    hub.vol_osd_until_ms = 1200u;
+    hub.vol_osd_active = false;
     hub.volume_idx = 4; // 75%
-    mc->spinner.reel[0] = 6; mc->spinner.reel[1] = 0; mc->spinner.reel[2] = 12;
-    mc->spinner.display_value = 0;
-    mc->spinner.lock_progress = 0.15f;
-    mc->spinner.history.entries[0].value = 0;
-    mc->spinner.history.entries[0].tier = SPINNER_TIER_HALT;
+    spinner_init(&mc->spinner, SPINNER_MODE_STD_1_12);
+    mc->has_rolled = false;
+    mc->mode_osd_active = true;
+    mc->mode_osd_until_ms = 1200u;
     snprintf(path, sizeof(path), "%s/fc_05_mono_0_osd.ppm", out_dir);
     write_ppm(path, &hub, 120);
 

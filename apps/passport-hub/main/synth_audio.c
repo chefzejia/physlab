@@ -186,6 +186,20 @@ void synth_trigger(synth_t *syn, sfx_id_t id, float speed_0_to_1) {
             spawn_voice(syn, VOICE_SINE_BELL, 190u, 140u, 783.99f, 783.99f, 0.50f, 5.2f, 0.0f);
             spawn_voice(syn, VOICE_SINE_BELL, 285u, 190u, 1046.5f, 1046.5f, 0.54f, 4.8f, 0.0f);
             break;
+        case SFX_MODE_SWITCH:
+            // Crisp 2-step mechanical cartridge detent.
+            spawn_voice(syn, VOICE_RATCHET,   0u,  12u, 1600.0f, 900.0f,  0.34f, 14.0f, 0.35f);
+            spawn_voice(syn, VOICE_SINE_BELL, 18u, 65u, 1318.5f, 1318.5f, 0.38f, 9.0f,  0.0f);
+            break;
+        case SFX_VOL_STEP:
+            if (speed_0_to_1 < 0.0f) {
+                // Soft low thump for mute or ladder boundary clamp.
+                spawn_voice(syn, VOICE_BOOP, 0u, 65u, 280.0f, 190.0f, 0.32f, 7.0f, 0.0f);
+            } else {
+                const float f = 523.25f + spd * 523.25f; // C5 -> C6
+                spawn_voice(syn, VOICE_SINE_BELL, 0u, 75u, f, f, 0.40f, 8.5f, 0.0f);
+            }
+            break;
         case SFX_NONE:
         default:
             break;

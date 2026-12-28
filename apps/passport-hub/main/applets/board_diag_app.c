@@ -24,7 +24,7 @@ static void diag_on_button(void *vctx, hub_host_t *host,
         ctx->pulse_start_ms = now_ms;
         ctx->pulse_count++;
         host->play_sfx(host->user, SFX_DIAG_SCALE, 1.0f);
-    } else if (ev->type == BTN_EV_SHORT_CLICK &&
+    } else if (ev->type == BTN_EV_PRESS_DOWN &&
                (ev->id == BTN_ID_UP || ev->id == BTN_ID_DOWN)) {
         host->adjust_volume(host->user, (ev->id == BTN_ID_UP) ? 1 : -1);
     }
@@ -231,7 +231,7 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
 
         // Footer hint safely inside R=30 corners
         if (y >= 274 && y <= 292) {
-            const char *ft = "长按确定返回";
+            const char *ft = "上下调音量 长按确定返回";
             int fw = ui_measure_mixed_text(ft, 1);
             ui_draw_mixed_text_row(row, y, 120 - fw / 2, 274, ft, 1, FC_SLATE_INK, 255);
         }
@@ -250,7 +250,7 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
 const physlab_applet_t g_applet_board_diag = {
     .id           = "board_diag",
     .title_zh     = "硬件检测",
-    .subtitle_zh  = "按键 电池 喇叭",
+    .subtitle_zh  = "按键 电池 音量",
     .category_zh  = "",
     .accent_r     = 34,
     .accent_g     = 158,

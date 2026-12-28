@@ -12,6 +12,10 @@ extern "C" {
 typedef struct {
     spinner_t spinner;
     bool has_rolled;
+    bool pre_spin_has_rolled;
+    uint8_t pre_spin_value;
+    bool has_locked_once;
+    uint32_t last_lock_ms;
     uint32_t mode_osd_until_ms;
     bool mode_osd_active;
 } monopoly_app_ctx_t;

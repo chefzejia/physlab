@@ -51,9 +51,10 @@ typedef struct {
     int8_t wake_swallow_btn; // -1 when inactive
     uint16_t session_rolls;
 
-    // Global volume OSD
+    // Global volume OSD & one-shot redraw flag
     bool vol_osd_active;
     uint32_t vol_osd_until_ms;
+    bool ui_dirty;
 
     // SFX callback hook (injected by app_main or host test)
     void (*on_sfx)(void *sfx_user, sfx_id_t id, float speed_0_to_1);
@@ -99,6 +100,10 @@ void hub_set_telemetry(hub_t *hub, const hub_telemetry_t *tel);
 void hub_handle_button(hub_t *hub, const btn_event_t *ev, uint32_t now_ms);
 // Returns true if Hub or active cartridge wants continuous animation / refresh.
 bool hub_tick(hub_t *hub, uint32_t now_ms);
+// Consumes and clears the one-shot UI redraw flag (e.g., OSD appear/expire).
+bool hub_consume_dirty(hub_t *hub);
+// Returns ms until next one-shot Hub/applet wakeup (OSD expiry or exit-bar start), or -1 if none.
+int32_t hub_next_wakeup_ms(const hub_t *hub, uint32_t now_ms);
 // Renders active screen (Home or active Applet + overlays) into strip [y0, y1).
 void hub_render_strip(const hub_t *hub, uint32_t now_ms, int y0, int y1,
                       uint16_t *dst, bool swap_bytes);

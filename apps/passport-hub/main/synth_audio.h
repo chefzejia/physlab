@@ -22,7 +22,9 @@ typedef enum {
     SFX_UI_CLICK,      // Subtle selection / volume confirmation tick
     SFX_HUB_ENTER,     // Rising dual cyber blip (C6 -> G6)
     SFX_HUB_EXIT,      // Descending dual cyber blip (G6 -> C6)
-    SFX_DIAG_SCALE     // 4-note acoustic check arpeggio (C5 -> E5 -> G5 -> C6)
+    SFX_DIAG_SCALE,    // 4-note acoustic check arpeggio (C5 -> E5 -> G5 -> C6)
+    SFX_MODE_SWITCH,   // Mechanical cartridge detent click + bell pip
+    SFX_VOL_STEP       // Pitch-scaled volume pip (speed < 0 => mute/boundary thump)
 } sfx_id_t;
 
 typedef struct {
