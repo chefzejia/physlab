@@ -5,6 +5,7 @@ idf_component_register(
         "hub_ui.c"
         "ui_gfx.c"
         "synth_audio.c"
+        "mic_trigger.c"
         "zh_font.c"
         "applets/monopoly_core.c"
         "applets/monopoly_app.c"

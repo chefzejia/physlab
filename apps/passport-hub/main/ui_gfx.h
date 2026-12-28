@@ -75,6 +75,8 @@ void ui_draw_triangle_cursor_row(rgb_t *row, int y, int tip_x, int cy,
                                  bool points_right, rgb_t color, int half_h);
 void ui_draw_pixel_12_row(rgb_t *row, int y, int cx, int cy, rgb_t color, int scale,
                           int ox, int oy);
+// Crisp 7x10 pixel microphone badge for Monopoly drum corner.
+void ui_draw_mic_icon_row(rgb_t *row, int y, int x0, int y0, rgb_t color);
 
 // Bezel masking (R=30) & text.
 bool ui_row_visible_span(int y, int *out_x1, int *out_x2);

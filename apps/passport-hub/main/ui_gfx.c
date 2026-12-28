@@ -62,6 +62,19 @@ static const char *const s_px_digit_2[7] = {
     "XXXXX",
 };
 
+static const char *const s_mic_icon_rows[10] = {
+    "..XXX..",
+    ".XXXXX.",
+    ".XXXXX.",
+    ".XXXXX.",
+    ".XXXXX.",
+    "X.XXX.X",
+    ".XXXXX.",
+    "...X...",
+    "...X...",
+    ".XXXXX.",
+};
+
 static void fmt_u8_dec(uint8_t v, char out[4]) {
     if (v >= 100u) {
         out[0] = (char)('0' + v / 100u);
@@ -386,6 +399,10 @@ void ui_draw_pixel_12_row(rgb_t *row, int y, int cx, int cy, rgb_t color, int sc
     int sy = cy - gh / 2 + oy;
     draw_str_sprite_row(row, y, s_px_digit_1, 7, 5, sx, sy, color, scale);
     draw_str_sprite_row(row, y, s_px_digit_2, 7, 5, sx + gw + gap, sy, color, scale);
+}
+
+void ui_draw_mic_icon_row(rgb_t *row, int y, int x0, int y0, rgb_t color) {
+    draw_str_sprite_row(row, y, s_mic_icon_rows, 10, 7, x0, y0, color, 1);
 }
 
 bool ui_row_visible_span(int y, int *out_x1, int *out_x2) {

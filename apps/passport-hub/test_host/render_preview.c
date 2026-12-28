@@ -51,14 +51,19 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof(path), "%s/fc_02_home_diag.ppm", out_dir);
     write_ppm(path, &hub, 100);
 
-    // 3. 大富翁 — 摇号中 (mid-spin)
+    // 3. 大富翁 — 摇号中 (mid-spin) + 双拍声控角标 (pending gold)
     hub_init(&hub, 0, HUB_DEFAULT_VOL_IDX, 0, 1, 2, 3, 4);
     tel.battery_pct = 86;
+    tel.mic_level_pct = 18;
+    tel.mic_floor_pct = 10;
+    tel.mic_blanked = false;
+    tel.mic_pending_2nd = true;
     hub_set_telemetry(&hub, &tel);
     hub.screen = HUB_SCREEN_APPLET;
     hub.active_idx = 0;
     monopoly_app_ctx_t *mc = &hub.app_ctx.monopoly;
     spinner_init(&mc->spinner, SPINNER_MODE_CYBER_0_12);
+    mc->mic_mode = MIC_TRIG_DOUBLE;
     mc->spinner.state = SPINNER_STATE_SPINNING;
     mc->spinner.reel[0] = 3; mc->spinner.reel[1] = 8; mc->spinner.reel[2] = 4; mc->spinner.reel[3] = 11;
     mc->spinner.reel_len = 4;
@@ -83,27 +88,38 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof(path), "%s/fc_04_mono_12_exit.ppm", out_dir);
     write_ppm(path, &hub, 400);
 
-    // 5. 大富翁 — 初次进入空历史操作提示 + 模式弹窗
+    // 5. 大富翁 — 初次进入空历史操作提示 + 声控 单拍 弹窗 + 单拍角标
     hub.exit_hold_progress = 0.0f;
     hub.vol_osd_active = false;
     hub.volume_idx = 4; // 75%
+    tel.mic_blanked = false;
+    tel.mic_pending_2nd = false;
+    hub_set_telemetry(&hub, &tel);
     spinner_init(&mc->spinner, SPINNER_MODE_STD_1_12);
     mc->has_rolled = false;
+    mc->mic_mode = MIC_TRIG_SINGLE;
+    strcpy(mc->osd_buf, "声控 单拍");
     mc->mode_osd_active = true;
     mc->mode_osd_until_ms = 1200u;
     snprintf(path, sizeof(path), "%s/fc_05_mono_0_osd.ppm", out_dir);
     write_ppm(path, &hub, 120);
 
-    // 6. 硬件检测 — 按键 594mV 确定, 电池 86% 4.03V, 喇叭试音律动, 红绿蓝白
+    // 6. 硬件检测 — 按键 594mV 确定, 电池 86% 4.03V, 喇叭试音律动, 麦克风触发, 红绿蓝白
     hub_init(&hub, 1, HUB_DEFAULT_VOL_IDX, 0, 1, 2, 3, 4);
     tel.battery_pct = 86;
     tel.battery_mv = 4035;
     tel.adc_mv = 594;
+    tel.mic_level_pct = 62;
+    tel.mic_floor_pct = 12;
+    tel.mic_blanked = false;
+    tel.mic_pending_2nd = false;
     hub_set_telemetry(&hub, &tel);
     hub.screen = HUB_SCREEN_APPLET;
     hub.active_idx = 1;
     hub.app_ctx.diag.pulse_active = true;
     hub.app_ctx.diag.pulse_start_ms = 0u;
+    hub.app_ctx.diag.mic_hit_active = true;
+    hub.app_ctx.diag.mic_hit_ms = 100u;
     snprintf(path, sizeof(path), "%s/fc_06_diag.ppm", out_dir);
     write_ppm(path, &hub, 180);
 

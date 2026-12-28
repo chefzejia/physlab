@@ -20,12 +20,14 @@ static const char *TAG = "passport_hub";
 #define NVS_NAMESPACE     "physlab_hub"
 #define NVS_KEY_APPLET    "applet_idx"
 #define NVS_KEY_MODE      "mono_mode"
+#define NVS_KEY_MIC_MODE  "mic_mode"
 #define NVS_KEY_VOL_IDX   "vol_idx"
 #define NVS_KEY_BOOTS     "boots"
 #define NVS_KEY_BATT_LOG  "batt_log"
 
 #define FRAME_ANIM_MS     16u     // ~60 FPS for reel / exit progress bar
-#define FRAME_DIAG_MS     50u     // ~20 Hz for live ADC mV bar in Hardware Diag
+#define FRAME_DIAG_MS     50u     // ~20 Hz for live ADC mV / Mic meter in Hardware Diag
+#define MIC_BADGE_POLL_MS 80u     // Low-cost icon state check in Monopoly (redraw on change only)
 #define BATT_REFRESH_MS   10000u
 #define NVS_SAVE_DELAY_MS 1500u
 
@@ -35,20 +37,22 @@ static uint32_t now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000LL);
 }
 
-static void load_prefs(uint8_t *applet_idx, uint8_t *mode_idx,
+static void load_prefs(uint8_t *applet_idx, uint8_t *mode_idx, uint8_t *mic_mode,
                        uint8_t *vol_idx, uint32_t *boot_count) {
     *applet_idx = 0u;
     *mode_idx = SPINNER_MODE_CYBER_0_12;
+    *mic_mode = MIC_TRIG_SINGLE;
     *vol_idx = HUB_DEFAULT_VOL_IDX;
     *boot_count = 0u;
 
     nvs_handle_t h;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
 
-    uint8_t a = 0, m = 0, v = 0;
+    uint8_t a = 0, m = 0, mm = 0, v = 0;
     uint32_t b = 0;
     if (nvs_get_u8(h, NVS_KEY_APPLET, &a) == ESP_OK && a < HUB_APPLET_COUNT) *applet_idx = a;
     if (nvs_get_u8(h, NVS_KEY_MODE, &m) == ESP_OK && m < SPINNER_MODE_COUNT) *mode_idx = m;
+    if (nvs_get_u8(h, NVS_KEY_MIC_MODE, &mm) == ESP_OK && mm < MIC_TRIG_COUNT) *mic_mode = mm;
     if (nvs_get_u8(h, NVS_KEY_VOL_IDX, &v) == ESP_OK && v < HUB_VOLUME_STEPS) *vol_idx = v;
     if (nvs_get_u32(h, NVS_KEY_BOOTS, &b) == ESP_OK) *boot_count = b;
 
@@ -57,11 +61,12 @@ static void load_prefs(uint8_t *applet_idx, uint8_t *mode_idx,
     nvs_close(h);
 }
 
-static void save_prefs(uint8_t applet_idx, uint8_t mode_idx, uint8_t vol_idx) {
+static void save_prefs(uint8_t applet_idx, uint8_t mode_idx, uint8_t mic_mode, uint8_t vol_idx) {
     nvs_handle_t h;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
     (void)nvs_set_u8(h, NVS_KEY_APPLET, applet_idx);
     (void)nvs_set_u8(h, NVS_KEY_MODE, mode_idx);
+    (void)nvs_set_u8(h, NVS_KEY_MIC_MODE, mic_mode);
     (void)nvs_set_u8(h, NVS_KEY_VOL_IDX, vol_idx);
     (void)nvs_commit(h);
     nvs_close(h);
@@ -155,15 +160,17 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(nvs_err);
 
-    uint8_t saved_applet = 0u, saved_mode = 0u, saved_vol_idx = HUB_DEFAULT_VOL_IDX;
+    uint8_t saved_applet = 0u, saved_mode = 0u, saved_mic_mode = MIC_TRIG_SINGLE;
+    uint8_t saved_vol_idx = HUB_DEFAULT_VOL_IDX;
     uint32_t boot_count = 0u;
-    load_prefs(&saved_applet, &saved_mode, &saved_vol_idx, &boot_count);
+    load_prefs(&saved_applet, &saved_mode, &saved_mic_mode, &saved_vol_idx, &boot_count);
     uint32_t prev_session_id = load_and_print_prev_batt_log();
     batt_log_init(&s_batt_log, prev_session_id + 1u);
 
     static hub_t s_hub;
     hub_init(&s_hub, saved_applet, saved_vol_idx, saved_mode,
              hw_seed[0], hw_seed[1], hw_seed[2], hw_seed[3]);
+    hub_set_mic_mode_pref(&s_hub, saved_mic_mode);
     hub_rng_mix_u64(&s_hub.rng, ((uint64_t)boot_count << 32) ^ (uint64_t)esp_timer_get_time());
     hub_set_sfx_callback(&s_hub, audio_bridge_cb, &s_hub);
 
@@ -172,26 +179,31 @@ void app_main(void) {
     (void)push_frame_timed_us(&s_hub, now_ms());
     hw_display_backlight_fade(HUB_BL_ACTIVE_PCT, 180u);
 
-    // 4. Shared I2C0 -> Audio (continuous silence stream) -> Battery -> Buttons.
+    // 4. Create shared event queue -> I2C0 -> Full-duplex Audio/Mic -> Battery -> Buttons.
+    QueueHandle_t btn_q = xQueueCreate(16, sizeof(btn_event_t));
+    ESP_ERROR_CHECK(btn_q ? ESP_OK : ESP_ERR_NO_MEM);
+
     uint8_t vol_pct = hub_volume_from_index(s_hub.volume_idx);
-    esp_err_t audio_err = hw_audio_init(vol_pct);
+    esp_err_t audio_err = hw_audio_init(vol_pct, btn_q);
     if (audio_err != ESP_OK) {
         ESP_LOGW(TAG, "Audio init degraded: %s", esp_err_to_name(audio_err));
     }
 
     hub_telemetry_t tel = {
-        .battery_pct  = -1,
-        .battery_mv   = -1,
-        .adc_mv       = -1,
-        .adc_glitches = 0u,
+        .battery_pct    = -1,
+        .battery_mv     = -1,
+        .adc_mv         = -1,
+        .adc_glitches   = 0u,
+        .mic_level_pct  = -1,
+        .mic_floor_pct  = 0u,
+        .mic_blanked    = false,
+        .mic_pending_2nd = false,
     };
     if (hw_battery_init() == ESP_OK) {
         tel.battery_mv = (int16_t)hw_battery_read_mv();
         tel.battery_pct = (int8_t)hw_battery_read_soc();
     }
 
-    QueueHandle_t btn_q = xQueueCreate(16, sizeof(btn_event_t));
-    ESP_ERROR_CHECK(btn_q ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(hw_button_init(btn_q));
 
     tel.adc_mv = (int16_t)hw_button_get_live_mv();
@@ -213,6 +225,8 @@ void app_main(void) {
     }
 
     hub_power_state_t prev_pwr = s_hub.power_state;
+    mic_trig_mode_t cur_hw_mic = MIC_TRIG_OFF;
+    uint32_t last_mic_diag_log_ms = 0u;
     bool anim_active = false;
     uint32_t next_anim_frame_ms = 0u;
     uint32_t burst_start_ms = 0u;
@@ -220,8 +234,9 @@ void app_main(void) {
     uint64_t burst_sum_us = 0u;
     uint32_t burst_max_us = 0u;
 
-    ESP_LOGI(TAG, "physlab Hub ready (%u applets, vol=%u%%, bl=%u%%, batt=%d%% %dmV, heap=%lu min=%lu)",
-             (unsigned)HUB_APPLET_COUNT, (unsigned)vol_pct, (unsigned)HUB_BL_ACTIVE_PCT,
+    ESP_LOGI(TAG, "physlab Hub ready (%u applets, vol=%u%%, mic=%u, bl=%u%%, batt=%d%% %dmV, heap=%lu min=%lu)",
+             (unsigned)HUB_APPLET_COUNT, (unsigned)vol_pct, (unsigned)s_hub.mic_mode_pref,
+             (unsigned)HUB_BL_ACTIVE_PCT,
              (int)tel.battery_pct, (int)tel.battery_mv,
              (unsigned long)esp_get_free_heap_size(),
              (unsigned long)esp_get_minimum_free_heap_size());
@@ -229,6 +244,16 @@ void app_main(void) {
     while (1) {
         uint32_t t = now_ms();
         bool in_diag = (s_hub.screen == HUB_SCREEN_APPLET && s_hub.active_idx == 1u);
+        bool in_mono = (s_hub.screen == HUB_SCREEN_APPLET && s_hub.active_idx == 0u);
+        mic_trig_mode_t want_mic = MIC_TRIG_OFF;
+        if (s_hub.power_state != HUB_PWR_SLEEP) {
+            if (in_diag) want_mic = MIC_TRIG_SINGLE;
+            else if (in_mono) want_mic = (mic_trig_mode_t)s_hub.mic_mode_pref;
+        }
+        if (want_mic != cur_hw_mic) {
+            cur_hw_mic = want_mic;
+            hw_audio_set_mic_mode(cur_hw_mic);
+        }
 
         TickType_t wait_ticks;
         if (s_hub.power_state == HUB_PWR_SLEEP) {
@@ -270,6 +295,9 @@ void app_main(void) {
                 TickType_t nt = clamp_wait_ms(to_nvs, wait_ticks);
                 if (nt < wait_ticks) wait_ticks = nt;
             }
+            if (in_mono && want_mic != MIC_TRIG_OFF && pdMS_TO_TICKS(MIC_BADGE_POLL_MS) < wait_ticks) {
+                wait_ticks = pdMS_TO_TICKS(MIC_BADGE_POLL_MS);
+            }
         }
 
         btn_event_t ev;
@@ -286,7 +314,7 @@ void app_main(void) {
 
         t = now_ms();
 
-        // Keep live ADC telemetry updated while awake inside diag.
+        // Keep live ADC & Mic telemetry updated while awake.
         if (s_hub.power_state != HUB_PWR_SLEEP) {
             int16_t live_mv = (int16_t)hw_button_get_live_mv();
             uint32_t live_gl = hw_button_get_glitch_count();
@@ -295,6 +323,42 @@ void app_main(void) {
             }
             tel.adc_mv = live_mv;
             tel.adc_glitches = live_gl;
+
+            mic_status_t ms;
+            if (hw_audio_get_mic_status(&ms)) {
+                int8_t new_lvl = (int8_t)ms.level_pct;
+                if (in_diag) {
+                    if (new_lvl != tel.mic_level_pct || ms.floor_pct != tel.mic_floor_pct ||
+                        ms.blanked != tel.mic_blanked) {
+                        need_redraw = true;
+                    }
+                    if (ms.last_peak > 250 && (t - last_mic_diag_log_ms >= 1000u)) {
+                        last_mic_diag_log_ms = t;
+                        ESP_LOGI(TAG, "Mic diag: floor=%d mav=%d peak=%d crest=%u.%u zcr=%u tail=%u%% blank=%u",
+                                 (int)ms.floor_mav, (int)ms.last_mav, (int)ms.last_peak,
+                                 (unsigned)(ms.last_crest_x10 / 10u),
+                                 (unsigned)(ms.last_crest_x10 % 10u),
+                                 (unsigned)ms.last_zcr,
+                                 (unsigned)ms.last_tail_pct,
+                                 (unsigned)ms.blanked);
+                    }
+                } else if (in_mono && want_mic != MIC_TRIG_OFF) {
+                    // Redraw Monopoly only when corner mic badge state actually changes.
+                    if (tel.mic_level_pct < 0 || ms.blanked != tel.mic_blanked ||
+                        ms.pending_second != tel.mic_pending_2nd) {
+                        need_redraw = true;
+                    }
+                }
+                tel.mic_level_pct = new_lvl;
+                tel.mic_floor_pct = ms.floor_pct;
+                tel.mic_blanked = ms.blanked;
+                tel.mic_pending_2nd = ms.pending_second;
+            } else {
+                if (tel.mic_level_pct != -1) {
+                    tel.mic_level_pct = -1;
+                    if (in_diag || in_mono) need_redraw = true;
+                }
+            }
             hub_set_telemetry(&s_hub, &tel);
         }
 
@@ -358,7 +422,8 @@ void app_main(void) {
 
         if (s_hub.prefs_dirty && !anim_active && !s_hub.ok_held &&
             (t - s_hub.prefs_dirty_ms >= NVS_SAVE_DELAY_MS)) {
-            save_prefs(s_hub.active_idx, s_hub.monopoly_mode_pref, s_hub.volume_idx);
+            save_prefs(s_hub.active_idx, s_hub.monopoly_mode_pref,
+                       s_hub.mic_mode_pref, s_hub.volume_idx);
             s_hub.prefs_dirty = false;
         }
 

@@ -283,6 +283,15 @@ static void host_save_monopoly_mode(void *user, uint8_t mode_idx) {
     }
 }
 
+static void host_save_mic_mode(void *user, uint8_t mode) {
+    hub_t *hub = (hub_t *)user;
+    if (mode < MIC_TRIG_COUNT) {
+        hub->mic_mode_pref = mode;
+        hub->host_iface.mic_mode_pref = mode;
+        hub->prefs_dirty = true;
+    }
+}
+
 static void host_record_roll(void *user) {
     hub_t *hub = (hub_t *)user;
     hub->session_rolls++;
@@ -307,9 +316,11 @@ void hub_init(hub_t *hub, uint8_t saved_applet_idx, uint8_t saved_vol_idx,
     hub->active_idx = hub->selected_idx;
     hub->volume_idx = (saved_vol_idx < HUB_VOLUME_STEPS) ? saved_vol_idx : HUB_DEFAULT_VOL_IDX;
     hub->monopoly_mode_pref = (saved_monopoly_mode < SPINNER_MODE_COUNT) ? saved_monopoly_mode : 0u;
+    hub->mic_mode_pref = MIC_TRIG_SINGLE;
     hub->telemetry.battery_pct = -1;
     hub->telemetry.battery_mv = -1;
     hub->telemetry.adc_mv = -1;
+    hub->telemetry.mic_level_pct = -1;
     hub->power_state = HUB_PWR_ACTIVE;
     hub->last_activity_ms = 0u;
     hub->wake_swallow_btn = -1;
@@ -321,9 +332,11 @@ void hub_init(hub_t *hub, uint8_t saved_applet_idx, uint8_t saved_vol_idx,
     hub->host_iface.telemetry = hub->telemetry;
     hub->host_iface.volume_pct = hub_volume_from_index(hub->volume_idx);
     hub->host_iface.monopoly_mode_pref = hub->monopoly_mode_pref;
+    hub->host_iface.mic_mode_pref = hub->mic_mode_pref;
     hub->host_iface.play_sfx = host_play_sfx;
     hub->host_iface.adjust_volume = host_adjust_volume;
     hub->host_iface.save_monopoly_mode = host_save_monopoly_mode;
+    hub->host_iface.save_mic_mode = host_save_mic_mode;
     hub->host_iface.record_roll = host_record_roll;
     hub->host_iface.request_redraw = host_request_redraw;
     hub->host_iface.user = hub;
@@ -340,6 +353,12 @@ void hub_set_telemetry(hub_t *hub, const hub_telemetry_t *tel) {
     if (!tel) return;
     hub->telemetry = *tel;
     hub->host_iface.telemetry = *tel;
+}
+
+void hub_set_mic_mode_pref(hub_t *hub, uint8_t mode) {
+    if (!hub || mode >= MIC_TRIG_COUNT) return;
+    hub->mic_mode_pref = mode;
+    hub->host_iface.mic_mode_pref = mode;
 }
 
 static void enter_selected_applet(hub_t *hub, uint32_t now_ms) {
@@ -378,6 +397,27 @@ static void exit_to_home(hub_t *hub, uint32_t now_ms) {
 
 void hub_handle_button(hub_t *hub, const btn_event_t *ev, uint32_t now_ms) {
     if (!ev) return;
+
+    // Virtual acoustic trigger bypasses physical-key guards; never wakes SLEEP.
+    if (ev->id == BTN_ID_MIC) {
+        if (hub->power_state == HUB_PWR_SLEEP || hub->screen != HUB_SCREEN_APPLET) {
+            return;
+        }
+        hub->last_activity_ms = now_ms;
+        if (hub->power_state == HUB_PWR_DIM) {
+            hub->power_state = HUB_PWR_ACTIVE;
+        }
+        const physlab_applet_t *app = hub_get_applet(hub->active_idx);
+        if (app->on_button) {
+            app->on_button(&hub->app_ctx, &hub->host_iface, ev, now_ms);
+        }
+        if (hub->host_iface.prefs_dirty) {
+            hub->prefs_dirty = true;
+            hub->prefs_dirty_ms = now_ms;
+            hub->host_iface.prefs_dirty = false;
+        }
+        return;
+    }
 
     hub->last_activity_ms = now_ms;
 

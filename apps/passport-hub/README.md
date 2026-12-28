@@ -9,12 +9,13 @@ apps/passport-hub/main/
 ├── app_main.c                 # 启动硬件熵采集、NVS 持久化、60/20 FPS 主循环
 ├── board_pins.h               # 板卡引脚与时序单一真相源
 ├── hw_display.{h,c}           # ST7789P3 2×240×32 DMA ping-pong 分条刷屏
-├── hw_audio.{h,c}             # ES8311 24 kHz 连续静音流 + 非阻塞 DSP 指令队列
+├── hw_audio.{h,c}             # ES8311 全双工 24 kHz 播音 + GPIO4 麦克风拾音
+├── mic_trigger.{h,c}          # 纯 C 定点离线拍桌/双拍声学触发器（含消隐门限）
 ├── hw_button.{h,c}            # ADC1_CH0 单一所有者轮询任务（发布 live mV）
 ├── hw_i2c_batt.{h,c}          # I2C_NUM_0 单总线共享 + CW2017 SOC/mV 读数
-├── synth_audio.{h,c}          # 纯 C 24 kHz 定点整数多声部 DSP 合成器（9 种音效）
+├── synth_audio.{h,c}          # 纯 C 24 kHz 定点整数多声部 DSP 合成器（11 种音效）
 ├── ui_gfx.{h,c}               # Famicom/GBA 奶油卡片原语、Bayer 抖动、R=30 圆角裁切
-├── zh_font.{h,c}              # 61 字 16×16 4-bit 抗锯齿中文字库 + 8×12 ASCII
+├── zh_font.{h,c}              # 75 字 16×16 4-bit 抗锯齿中文字库 + 8×12 ASCII
 ├── hub_types.h                # 5 回调纯 C 卡带契约（physlab_applet_t）
 ├── hub_core.{h,c}             # Hub 状态机、union 静态槽、RNG、ADC 解码、退出隔离
 ├── hub_ui.{h,c}               # 首页奶油卡片轮播（大富翁 / 硬件检测）
@@ -29,10 +30,10 @@ apps/passport-hub/main/
 | 位置 | 上（UP） | 下（DOWN） | 确定（OK） |
 | --- | --- | --- | --- |
 | **首页** | 上一张卡带 | 下一张卡带 | 进入当前卡带 |
-| **大富翁** | 长按切上一模式（短按留空防误触） | 长按切下一模式（短按留空防误触） | 短按零延迟摇号（转动中再按公平拍停） / 长按 `1.0s` 返回首页 |
+| **大富翁** | 长按切骰子模式（短按留空防误触） | 长按切声控 `关/单拍/双拍`（短按留空） | 短按零延迟摇号 / 拍停；长按 `1.0s` 返回首页 |
 | **硬件检测** | 短按音量 `+` | 短按音量 `−` | 短按试音音阶 / 长按 `1.0s` 返回首页 |
 
-音量 7 档：`{0, 20, 40, 60, 75, 90, 100}%`（默认 `75%`），当前卡带、大富翁模式与音量自动保存至 NVS。
+音量 7 档：`{0, 20, 40, 60, 75, 90, 100}%`（默认 `75%`），当前卡带、大富翁模式、声控档位与音量自动保存至 NVS。
 
 ## 内置卡带
 
@@ -43,7 +44,7 @@ apps/passport-hub/main/
 2. **硬件检测（`board_diag`）**
    - **按键**：实时 `GPIO0` 电压（mV）、`松开 / 上键 / 下键 / 确定` 状态及 `150 / 447 / 1900 mV` 分界刻度条。
    - **电池**：CW2017 SOC% 与电压（如 `86% 4.03V`，未检测到时显示 `未检测`）。
-   - **喇叭**：`按确定试音` 播放 `C5-E5-G5-C6` 音阶并驱动 8 段律动条。
+   - **喇叭 / 麦克风**：`按确定试音` 播放 `C5-E5-G5-C6` 音阶并驱动 8 段律动条；实时显示 `GPIO4` 麦克风电平条、自适应底噪刻度与 `待机 / 触发 / 闭锁 / 未检测` 状态（串口同步输出 `Mic diag:` 峰值与峭度供实桌校准）。
    - **屏幕**：`红 绿 蓝 白` 四色校验块，核对 ST7789P3 RGB 顺序与 `INVERT_COLOR=1`。
 
 ## 新增卡带
@@ -74,7 +75,7 @@ apps/passport-hub/main/
 M=apps/passport-hub/main
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I"$M" -I"$M/applets" \
-  "$M/hub_core.c" "$M/hub_ui.c" "$M/ui_gfx.c" "$M/synth_audio.c" "$M/zh_font.c" \
+  "$M/hub_core.c" "$M/hub_ui.c" "$M/ui_gfx.c" "$M/synth_audio.c" "$M/mic_trigger.c" "$M/zh_font.c" \
   "$M/applets/monopoly_core.c" "$M/applets/monopoly_app.c" "$M/applets/board_diag_app.c" \
   apps/passport-hub/test_host/test_hub.c -lm -o /tmp/test_hub && /tmp/test_hub
 

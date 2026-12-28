@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "mic_trigger.h"
 #include "synth_audio.h"
 
 #ifdef __cplusplus
@@ -69,7 +70,8 @@ typedef enum {
     BTN_ID_NONE = -1,
     BTN_ID_UP   = 0,
     BTN_ID_DOWN = 1,
-    BTN_ID_OK   = 2
+    BTN_ID_OK   = 2,
+    BTN_ID_MIC  = 3
 } btn_id_t;
 
 typedef enum {
@@ -77,7 +79,8 @@ typedef enum {
     BTN_EV_PRESS_DOWN,
     BTN_EV_SHORT_CLICK,
     BTN_EV_LONG_PRESS,
-    BTN_EV_RELEASE
+    BTN_EV_RELEASE,
+    BTN_EV_MIC_TRIGGER
 } btn_ev_type_t;
 
 typedef struct {
@@ -107,6 +110,10 @@ typedef struct {
     int16_t battery_mv;    // e.g. 4020 or -1 if unavailable
     int16_t adc_mv;        // live ADC reading in mV or -1 on error
     uint32_t adc_glitches; // cumulative absorbed contact glitches
+    int8_t mic_level_pct;  // 0..100 live level, or -1 if mic unavailable
+    uint8_t mic_floor_pct; // 0..100 adaptive noise floor marker
+    bool mic_blanked;      // true while speaker echo blanking gate is active
+    bool mic_pending_2nd;  // true while waiting for 2nd knock in DOUBLE mode
 } hub_telemetry_t;
 
 // --- Host Services Exposed to Cartridges ---
@@ -116,12 +123,14 @@ struct hub_host {
     hub_telemetry_t telemetry;
     uint8_t volume_pct;
     uint8_t monopoly_mode_pref; // Saved mode index for Monopoly cartridge
+    uint8_t mic_mode_pref;      // Saved acoustic trigger mode (mic_trig_mode_t)
     bool prefs_dirty;
     bool exit_holding; // True while holding OK past HUB_EXIT_SHOW_MS to return Home
 
     void (*play_sfx)(void *user, sfx_id_t id, float speed_0_to_1);
     void (*adjust_volume)(void *user, int delta_steps);
     void (*save_monopoly_mode)(void *user, uint8_t mode_idx);
+    void (*save_mic_mode)(void *user, uint8_t mode);
     void (*record_roll)(void *user);
     void (*request_redraw)(void *user);
     void *user;

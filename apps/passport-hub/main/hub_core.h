@@ -36,6 +36,7 @@ typedef struct {
     hub_telemetry_t telemetry;
     uint8_t volume_idx;
     uint8_t monopoly_mode_pref;
+    uint8_t mic_mode_pref;
     bool prefs_dirty;
     uint32_t prefs_dirty_ms;
 
@@ -97,6 +98,7 @@ void hub_set_sfx_callback(hub_t *hub,
                           void (*cb)(void *user, sfx_id_t id, float speed),
                           void *user);
 void hub_set_telemetry(hub_t *hub, const hub_telemetry_t *tel);
+void hub_set_mic_mode_pref(hub_t *hub, uint8_t mode);
 void hub_handle_button(hub_t *hub, const btn_event_t *ev, uint32_t now_ms);
 // Returns true if Hub or active cartridge wants continuous animation / refresh.
 bool hub_tick(hub_t *hub, uint32_t now_ms);

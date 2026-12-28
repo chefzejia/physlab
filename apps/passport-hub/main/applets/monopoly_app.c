@@ -46,12 +46,35 @@ static void monopoly_on_enter(void *vctx, hub_host_t *host, uint32_t now_ms) {
                            ? (spinner_mode_t)host->monopoly_mode_pref
                            : SPINNER_MODE_CYBER_0_12;
     spinner_init(&ctx->spinner, saved);
+    ctx->mic_mode = (host && host->mic_mode_pref < MIC_TRIG_COUNT)
+                    ? (mic_trig_mode_t)host->mic_mode_pref
+                    : MIC_TRIG_SINGLE;
+}
+
+static void start_monopoly_spin(monopoly_app_ctx_t *ctx, hub_host_t *host,
+                                int64_t entropy_ts, uint32_t now_ms) {
+    ctx->pre_spin_has_rolled = ctx->has_rolled;
+    ctx->pre_spin_value = ctx->spinner.display_value;
+    hub_rng_mix_u64(host->rng, (uint64_t)entropy_ts ^ ((uint64_t)now_ms << 21));
+    (void)spinner_trigger_spin(&ctx->spinner, host->rng, now_ms);
+    ctx->has_rolled = true;
+    ctx->mode_osd_active = false;
+    host->play_sfx(host->user, SFX_RATCHET_TICK, 1.0f);
 }
 
 static void monopoly_on_button(void *vctx, hub_host_t *host,
                                const btn_event_t *ev, uint32_t now_ms) {
     monopoly_app_ctx_t *ctx = (monopoly_app_ctx_t *)vctx;
-    if (ev->id == BTN_ID_OK && ev->type == BTN_EV_PRESS_DOWN) {
+    if (ev->id == BTN_ID_MIC && ev->type == BTN_EV_MIC_TRIGGER) {
+        if (ctx->mic_mode == MIC_TRIG_OFF || host->exit_holding ||
+            ctx->spinner.state == SPINNER_STATE_SPINNING) {
+            return;
+        }
+        if (ctx->has_locked_once && (now_ms - ctx->last_lock_ms < RELOCK_COOLDOWN_MS)) {
+            return;
+        }
+        start_monopoly_spin(ctx, host, ev->timestamp_us, now_ms);
+    } else if (ev->id == BTN_ID_OK && ev->type == BTN_EV_PRESS_DOWN) {
         if (ctx->spinner.state == SPINNER_STATE_SPINNING) {
             // Fair slam-stop: target was already sampled at t=0; lock immediately.
             if (now_ms - ctx->spinner.state_start_ms >= SLAM_STOP_MIN_MS) {
@@ -68,25 +91,30 @@ static void monopoly_on_button(void *vctx, hub_host_t *host,
         if (ctx->has_locked_once && (now_ms - ctx->last_lock_ms < RELOCK_COOLDOWN_MS)) {
             return;
         }
-        ctx->pre_spin_has_rolled = ctx->has_rolled;
-        ctx->pre_spin_value = ctx->spinner.display_value;
-        hub_rng_mix_u64(host->rng, (uint64_t)ev->timestamp_us ^ ((uint64_t)now_ms << 21));
-        (void)spinner_trigger_spin(&ctx->spinner, host->rng, now_ms);
-        ctx->has_rolled = true;
-        ctx->mode_osd_active = false;
-        host->play_sfx(host->user, SFX_RATCHET_TICK, 1.0f);
-    } else if (ev->type == BTN_EV_LONG_PRESS &&
-               (ev->id == BTN_ID_UP || ev->id == BTN_ID_DOWN)) {
-        // Low-frequency mode switch lives behind 500ms long-press; short-press stays blank
-        // to prevent accidental mid-game switches (volume lives in Hardware Diag).
-        int dir = (ev->id == BTN_ID_UP) ? -1 : 1;
-        int next_m = ((int)ctx->spinner.mode + dir + (int)SPINNER_MODE_COUNT) % (int)SPINNER_MODE_COUNT;
+        start_monopoly_spin(ctx, host, ev->timestamp_us, now_ms);
+    } else if (ev->type == BTN_EV_LONG_PRESS && ev->id == BTN_ID_UP) {
+        // Low-frequency dice mode switch behind 500ms hold on UP (short-press stays blank).
+        int next_m = ((int)ctx->spinner.mode + 1) % (int)SPINNER_MODE_COUNT;
         spinner_set_mode(&ctx->spinner, (spinner_mode_t)next_m);
         ctx->has_rolled = false;
         ctx->has_locked_once = false;
+        snprintf(ctx->osd_buf, sizeof(ctx->osd_buf), "%s %s",
+                 spinner_mode_title_zh(ctx->spinner.mode),
+                 spinner_mode_range_label(ctx->spinner.mode));
         ctx->mode_osd_active = true;
         ctx->mode_osd_until_ms = now_ms + MODE_OSD_MS;
         host->save_monopoly_mode(host->user, (uint8_t)next_m);
+        if (host->request_redraw) host->request_redraw(host->user);
+        host->play_sfx(host->user, SFX_MODE_SWITCH, 1.0f);
+    } else if (ev->type == BTN_EV_LONG_PRESS && ev->id == BTN_ID_DOWN) {
+        // Low-frequency acoustic knock toggle behind 500ms hold on DOWN (short-press stays blank).
+        int next_mic = ((int)ctx->mic_mode + 1) % (int)MIC_TRIG_COUNT;
+        ctx->mic_mode = (mic_trig_mode_t)next_mic;
+        snprintf(ctx->osd_buf, sizeof(ctx->osd_buf), "声控 %s",
+                 mic_mode_label_zh(ctx->mic_mode));
+        ctx->mode_osd_active = true;
+        ctx->mode_osd_until_ms = now_ms + MODE_OSD_MS;
+        if (host->save_mic_mode) host->save_mic_mode(host->user, (uint8_t)next_mic);
         if (host->request_redraw) host->request_redraw(host->user);
         host->play_sfx(host->user, SFX_MODE_SWITCH, 1.0f);
     }
@@ -132,17 +160,14 @@ static void monopoly_on_exit(void *vctx, hub_host_t *host) {
     (void)host;
 }
 
-static void draw_mode_osd_row(rgb_t *row, int y, spinner_mode_t mode, uint8_t alpha) {
-    if (alpha <= 10u || y < 44 || y > 75) return;
-    char buf[40];
-    snprintf(buf, sizeof(buf), "%s %s",
-             spinner_mode_title_zh(mode), spinner_mode_range_label(mode));
-    int ow = ui_measure_mixed_text(buf, 1) + 24;
+static void draw_mode_osd_row(rgb_t *row, int y, const char *text, uint8_t alpha) {
+    if (alpha <= 10u || !text || !text[0] || y < 44 || y > 75) return;
+    int ow = ui_measure_mixed_text(text, 1) + 24;
     int ox0 = 120 - ow / 2;
     int ox1 = ox0 + ow - 1;
     ui_draw_card_row(row, y, ox0, 45, ox1, 70, 6, 2, FC_PAPER, FC_INK, true, 2, 2, FC_INK);
     if (y >= 49 && y <= 66) {
-        ui_draw_mixed_text_row(row, y, ox0 + 12, 49, buf, 1, FC_INK, 255);
+        ui_draw_mixed_text_row(row, y, ox0 + 12, 49, text, 1, FC_INK, 255);
     }
 }
 
@@ -247,7 +272,7 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
     const int bx0 = 118 - bw / 2;
     const int bx1 = bx0 + bw - 1;
     const bool show_empty_hint = (!ctx->has_rolled && sp->history.count == 0u);
-    const char *hint_l1 = "长按上下切模式";
+    const char *hint_l1 = "长按上切模式 下切声控";
     const char *hint_l2 = "长按确定返回";
     const int hint_l1_w = show_empty_hint ? ui_measure_mixed_text(hint_l1, 1) : 0;
     const int hint_l2_w = show_empty_hint ? ui_measure_mixed_text(hint_l2, 1) : 0;
@@ -331,6 +356,22 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
                 ui_draw_triangle_cursor_row(row, y, 37, cy, true, FC_RED, 6);
                 ui_draw_triangle_cursor_row(row, y, 199, cy, false, FC_RED, 6);
             }
+
+            // Tiny corner mic badge when acoustic knock mode is enabled (hidden under exit overlay).
+            if (ctx->mic_mode != MIC_TRIG_OFF && rctx->exit_hold_progress <= 0.0f &&
+                y >= 67 && y <= 80) {
+                rgb_t mc = (rctx->telemetry.mic_level_pct < 0) ? FC_RED :
+                           rctx->telemetry.mic_blanked         ? FC_SLATE_INK :
+                           rctx->telemetry.mic_pending_2nd     ? FC_GOLD :
+                           (ctx->mic_mode == MIC_TRIG_DOUBLE)  ? FC_BLUE : FC_EMERALD;
+                ui_draw_mic_icon_row(row, y, 197, 67, mc);
+                if (ctx->mic_mode == MIC_TRIG_DOUBLE && (y == 79 || y == 80)) {
+                    ui_put_px(row, 197, mc, 255);
+                    ui_put_px(row, 198, mc, 255);
+                    ui_put_px(row, 202, mc, 255);
+                    ui_put_px(row, 203, mc, 255);
+                }
+            }
         }
 
         // Tactile result / status pill inside lower card
@@ -383,7 +424,7 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
         if (rctx->exit_hold_progress > 0.0f) {
             ui_draw_exit_hold_row(row, y, rctx->exit_hold_progress);
         } else if (mode_osd_alpha > 10u) {
-            draw_mode_osd_row(row, y, sp->mode, mode_osd_alpha);
+            draw_mode_osd_row(row, y, ctx->osd_buf, mode_osd_alpha);
         } else if (rctx->osd_vol_alpha > 10u) {
             ui_draw_volume_osd_row(row, y, rctx->volume_pct, rctx->osd_vol_alpha, FC_RED);
         }
