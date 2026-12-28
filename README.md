@@ -18,6 +18,12 @@
 | --- | --- | --- | --- |
 | FoloToy AI Passport 1 代 | `ESP32-C3` · 8 MB Flash · 无 PSRAM | 240×320 ST7789P3 彩屏、ES8311 音频、CW2017 电量计、3 颗 ADC 实体键 | [boards/folotoy-ai-passport-v1/README.md](boards/folotoy-ai-passport-v1/README.md) |
 
+## 当前作品
+
+| 作品 | 目标板卡 | 工具链 | 简介 |
+| --- | --- | --- | --- |
+| [apps/passport-hub](apps/passport-hub/README.md) | FoloToy AI Passport 1 代 | ESP-IDF `v5.5.3` | Famicom/GBA 奶油卡片风单固件工具 Hub（内置「大富翁」与「硬件检测」） |
+
 ## 安全红线
 
 - **敬畏 220V 强电**：严禁裸接继电器直控市电；涉及强电场景仅使用认证成品、弱电干接点或设备通讯接口。

@@ -1,0 +1,30 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "hub_core.c"
+        "hub_ui.c"
+        "ui_gfx.c"
+        "synth_audio.c"
+        "zh_font.c"
+        "applets/monopoly_core.c"
+        "applets/monopoly_app.c"
+        "applets/board_diag_app.c"
+        "hw_display.c"
+        "hw_i2c_batt.c"
+        "hw_audio.c"
+        "hw_button.c"
+    INCLUDE_DIRS "." "applets"
+    REQUIRES
+        esp_lcd
+        esp_driver_spi
+        esp_driver_gpio
+        esp_driver_ledc
+        esp_driver_i2c
+        esp_driver_i2s
+        esp_adc
+        esp_timer
+        nvs_flash
+        bootloader_support
+        freertos
+        log
+)
