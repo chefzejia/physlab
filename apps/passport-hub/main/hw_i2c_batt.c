@@ -7,12 +7,38 @@
 
 static const char *TAG = "hw_i2c";
 
-#define CW_REG_VERSION  0x00
-#define CW_REG_VCELL_H  0x02
-#define CW_REG_SOC_H    0x04
-#define CW_REG_CONFIG   0x08
-#define CW_CFG_ACTIVE   0x00
-#define CW_CFG_RESTART  0x30
+#define CW_REG_VERSION      0x00
+#define CW_REG_VCELL_H      0x02
+#define CW_REG_SOC_H        0x04
+#define CW_REG_CONFIG       0x08
+#define CW_REG_SOC_ALERT    0x0B
+#define CW_REG_PROFILE      0x10
+
+#define CW_CFG_ACTIVE       0x00
+#define CW_CFG_RESTART      0x30
+#define CW_CFG_SLEEP        0xF0
+#define CW_UPDATE_FLAG      0x80
+#define CW_PROFILE_SIZE     80u
+#define CW_MV_MIN_PLAUSIBLE 2500
+#define CW_MV_MAX_PLAUSIBLE 4500
+
+// Wanli New Energy 500 mAh, profile2 / XIL40X / 2026-10-20.
+// Source: FoloToy/ai-passport components/bsp/src/bsp_battery.c (MIT).
+static const uint8_t s_battery_profile[] = {
+    0x5A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xAF, 0xCA, 0xCA, 0xC0, 0xB4, 0xA8, 0xCB, 0xAA,
+    0x9F, 0xCF, 0xB5, 0x8A, 0x70, 0x56, 0x4B, 0x40,
+    0x34, 0x2B, 0x22, 0x55, 0x41, 0xD2, 0x30, 0xD7,
+    0xC9, 0xBE, 0xAE, 0xC8, 0xAE, 0x97, 0x9D, 0x98,
+    0x94, 0x9F, 0xB6, 0x89, 0x73, 0x65, 0x57, 0x49,
+    0x3D, 0x50, 0x74, 0x87, 0xA3, 0x9B, 0x5E, 0x38,
+    0x00, 0x00, 0xAB, 0x02, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB7,
+};
+
+_Static_assert(sizeof(s_battery_profile) == CW_PROFILE_SIZE,
+               "CW2017 battery profile must contain exactly 80 bytes");
 
 static i2c_master_bus_handle_t s_bus;
 static i2c_master_dev_handle_t s_cw_dev;
@@ -52,6 +78,76 @@ static esp_err_t cw_write(uint8_t reg, uint8_t val) {
     return i2c_master_transmit(s_cw_dev, pkt, 2, 50);
 }
 
+static int cw_enter_sleep(void) {
+    if (cw_write(CW_REG_CONFIG, CW_CFG_RESTART) != ESP_OK) return -1;
+    vTaskDelay(pdMS_TO_TICKS(20));
+    if (cw_write(CW_REG_CONFIG, CW_CFG_SLEEP) != ESP_OK) return -1;
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return 0;
+}
+
+static int cw_enter_active(void) {
+    if (cw_write(CW_REG_CONFIG, CW_CFG_RESTART) != ESP_OK) return -1;
+    vTaskDelay(pdMS_TO_TICKS(20));
+    if (cw_write(CW_REG_CONFIG, CW_CFG_ACTIVE) != ESP_OK) return -1;
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return 0;
+}
+
+static int cw_profile_matches(bool *matches) {
+    uint8_t val = 0;
+    *matches = false;
+
+    if (cw_read(CW_REG_SOC_ALERT, &val, 1) != ESP_OK) return -1;
+    if ((val & CW_UPDATE_FLAG) == 0u) return 0;
+
+    for (size_t i = 0; i < CW_PROFILE_SIZE; ++i) {
+        if (cw_read((uint8_t)(CW_REG_PROFILE + i), &val, 1) != ESP_OK) return -1;
+        if (val != s_battery_profile[i]) return 0;
+    }
+
+    *matches = true;
+    return 0;
+}
+
+static int cw_update_profile(void) {
+    uint8_t val = 0;
+    if (cw_enter_sleep() != 0) return -1;
+
+    for (size_t i = 0; i < CW_PROFILE_SIZE; ++i) {
+        if (cw_write((uint8_t)(CW_REG_PROFILE + i), s_battery_profile[i]) != ESP_OK) {
+            ESP_LOGE(TAG, "CW2017 profile write failed at index=%u", (unsigned)i);
+            return -1;
+        }
+    }
+
+    for (size_t i = 0; i < CW_PROFILE_SIZE; ++i) {
+        if (cw_read((uint8_t)(CW_REG_PROFILE + i), &val, 1) != ESP_OK) return -1;
+        if (val != s_battery_profile[i]) {
+            ESP_LOGE(TAG, "CW2017 profile mismatch at index=%u exp=0x%02X act=0x%02X",
+                     (unsigned)i, s_battery_profile[i], val);
+            return -1;
+        }
+    }
+
+    if (cw_read(CW_REG_SOC_ALERT, &val, 1) != ESP_OK) return -1;
+    if (cw_write(CW_REG_SOC_ALERT, (uint8_t)(val | CW_UPDATE_FLAG)) != ESP_OK) return -1;
+    return cw_enter_active();
+}
+
+static int cw_wait_soc_ready(void) {
+    for (int retry = 0; retry < 30; ++retry) {
+        uint8_t soc = 0;
+        vTaskDelay(pdMS_TO_TICKS(100));
+        int mv = hw_battery_read_mv();
+        if (cw_read(CW_REG_SOC_H, &soc, 1) == ESP_OK && soc <= 100u &&
+            mv >= CW_MV_MIN_PLAUSIBLE && (soc > 0u || mv < 3400)) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
 esp_err_t hw_battery_init(void) {
     if (s_cw_dev) return ESP_OK;
     esp_err_t err = hw_i2c_init();
@@ -77,15 +173,45 @@ esp_err_t hw_battery_init(void) {
         return ESP_FAIL;
     }
 
-    uint8_t cfg = 0;
-    if (cw_read(CW_REG_CONFIG, &cfg, 1) == ESP_OK && cfg != CW_CFG_ACTIVE) {
-        (void)cw_write(CW_REG_CONFIG, CW_CFG_RESTART);
-        vTaskDelay(pdMS_TO_TICKS(20));
-        (void)cw_write(CW_REG_CONFIG, CW_CFG_ACTIVE);
-        vTaskDelay(pdMS_TO_TICKS(10));
+    bool matches = false;
+    if (cw_profile_matches(&matches) != 0) {
+        ESP_LOGE(TAG, "CW2017 profile read failed");
+        i2c_master_bus_rm_device(s_cw_dev);
+        s_cw_dev = NULL;
+        return ESP_FAIL;
     }
 
-    ESP_LOGI(TAG, "CW2017 ready (ver=0x%02X)", ver);
+    if (!matches) {
+        if (cw_update_profile() != 0) {
+            ESP_LOGE(TAG, "CW2017 profile update failed");
+            i2c_master_bus_rm_device(s_cw_dev);
+            s_cw_dev = NULL;
+            return ESP_FAIL;
+        }
+        if (cw_wait_soc_ready() != 0) {
+            ESP_LOGW(TAG, "CW2017 SOC stabilization timed out (soft-degraded)");
+        }
+        ESP_LOGI(TAG, "CW2017 profile updated (Wanli 500mAh)");
+    } else {
+        uint8_t cfg = 0;
+        if (cw_read(CW_REG_CONFIG, &cfg, 1) != ESP_OK) {
+            i2c_master_bus_rm_device(s_cw_dev);
+            s_cw_dev = NULL;
+            return ESP_FAIL;
+        }
+        if (cfg != CW_CFG_ACTIVE) {
+            if (cw_enter_active() != 0) {
+                i2c_master_bus_rm_device(s_cw_dev);
+                s_cw_dev = NULL;
+                return ESP_FAIL;
+            }
+            if (cw_wait_soc_ready() != 0) {
+                ESP_LOGW(TAG, "CW2017 SOC stabilization timed out (soft-degraded)");
+            }
+        }
+        ESP_LOGI(TAG, "CW2017 ready (ver=0x%02X, profile=OK)", ver);
+    }
+
     return ESP_OK;
 }
 
@@ -95,13 +221,15 @@ int hw_battery_read_mv(void) {
     if (cw_read(CW_REG_VCELL_H, vbuf, 2) != ESP_OK) return -1;
     uint32_t raw = (((uint32_t)vbuf[0] << 8) | vbuf[1]) & 0x3FFFu;
     int mv = (int)((raw * 3125u) / 10000u);
-    return (mv >= 2500) ? mv : -1;
+    return (mv >= CW_MV_MIN_PLAUSIBLE && mv <= CW_MV_MAX_PLAUSIBLE) ? mv : -1;
 }
 
 int hw_battery_read_soc(void) {
     if (!s_cw_dev) return -1;
-    if (hw_battery_read_mv() < 2500) return -1;
+    if (hw_battery_read_mv() < 0) return -1;
     uint8_t soc[2] = {0};
     if (cw_read(CW_REG_SOC_H, soc, 2) != ESP_OK) return -1;
-    return (soc[0] <= 100u) ? (int)soc[0] : -1;
+    if (soc[0] > 100u) return -1;
+    uint32_t rounded = ((((uint32_t)soc[0] << 8) | soc[1]) + 128u) >> 8;
+    return (rounded > 100u) ? 100 : (int)rounded;
 }
