@@ -1,0 +1,31 @@
+# macOS & Editors
+.DS_Store
+.vscode/
+.idea/
+
+# Embedded build outputs & local tool state
+build/
+.pio/
+managed_components/
+dependencies.lock
+sdkconfig
+sdkconfig.old
+
+# Firmware binaries & flash backups
+*.bin
+*.elf
+*.map
+backups/
+
+# Language caches & virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+
+# Secrets & local overrides
+.env
+.env.*
+*.env
+secrets.*
+wifi_credentials.*
