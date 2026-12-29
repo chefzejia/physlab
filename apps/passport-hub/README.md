@@ -2,6 +2,8 @@
 
 适配 [FoloToy AI Passport 1 代](../../boards/folotoy-ai-passport-v1/README.md) 的单固件 **Famicom / GBA 奶油像素卡片**启动器（薄底座 + 静态纯 C 卡带表）：一次烧录即可零重启秒切多个桌面小工具，画面采用温润奶油纸白底、`2 px` 炭墨粗描边与硬阴影，界面文案只保留必要信息。
 
+![physlab Hub 像素预览](../../docs/media/passport-hub-showcase.png)
+
 ## 架构概览
 
 ```text
