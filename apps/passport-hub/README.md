@@ -1,6 +1,6 @@
 # physlab Hub（passport-hub）
 
-适配 [FoloToy AI Passport 1 代](../../boards/folotoy-ai-passport-v1/README.md) 的单固件 **Famicom / GBA 奶油像素卡片**启动器（薄底座 + 静态纯 C 卡带表）：一次烧录即可零重启秒切多个桌面小工具，画面采用温润奶油纸白底、`2 px` 炭墨粗描边与硬阴影，界面文案只保留必要信息。
+适配 [FoloToy AI Passport 1 代](../../boards/folotoy-ai-passport-v1/README.md) 的单固件 **Famicom / GBA 奶油像素卡片**启动器（薄底座 + 静态纯 C 卡带表）：一次烧录即可零重启秒切多个桌面小工具，画面采用温润奶油纸白底、`2 px` 炭墨粗描边与硬阴影。
 
 ![physlab Hub 像素预览](../../docs/media/passport-hub-showcase.png)
 
@@ -8,13 +8,13 @@
 
 ```text
 apps/passport-hub/main/
-├── app_main.c                 # 启动硬件熵采集、NVS 持久化、60/20 FPS 主循环
+├── app_main.c                 # 启动硬件熵采集、NVS 持久化、动画渲染与 20 Hz 检测主循环
 ├── board_pins.h               # 板卡引脚与时序单一真相源
 ├── hw_display.{h,c}           # ST7789P3 2×240×32 DMA ping-pong 分条刷屏
 ├── hw_audio.{h,c}             # ES8311 全双工 24 kHz 播音 + GPIO4 麦克风拾音
 ├── hw_button.{h,c}            # ADC1_CH0 单一所有者轮询任务（发布 live mV）
 ├── hw_i2c_batt.{h,c}          # I2C_NUM_0 单总线共享 + CW2017 SOC/mV 读数
-├── zh_font.c                  # 100 字 16×16 4-bit 抗锯齿中文字库 + 8×12 ASCII（头在 libs/retro_ui/）
+├── zh_font.c                  # 100 字 16×16 4-bit 抗锯齿中文字库数据（查表与 8×12 ASCII 在 libs/retro_ui/）
 ├── hub_types.h                # 5 回调纯 C 卡带契约（physlab_applet_t）
 ├── hub_core.{h,c}             # Hub 状态机、union 静态槽、退出隔离
 ├── hub_ui.{h,c}               # 首页奶油卡片轮播（大富翁 / 抽顺位 / 硬件检测）
@@ -22,7 +22,7 @@ apps/passport-hub/main/
     ├── monopoly_core.{h,c}    # 28 份权重、无偏采样、0.5s 滚筒与 5 手记录
     ├── monopoly_app.{h,c}     # 1 号卡带：大富翁
     ├── order_app.{h,c}        # 2 号卡带：抽顺位（2–12 人实时亮牌槽，单步防连按）
-    └── board_diag_app.{h,c}   # 3 号卡带：硬件检测（按键 / 电池 / 喇叭 / 屏幕）
+    └── board_diag_app.{h,c}   # 3 号卡带：硬件检测（按键 / 电池 / 喇叭 / 麦克风 / 屏幕）
 ```
 
 共享纯 C 底座组件位于仓根 `libs/`：`fixed_synth`、`acoustic_trigger`、`retro_ui`、`phys_core`。
@@ -58,14 +58,14 @@ apps/passport-hub/main/
 
 1. 在 `main/applets/<name>_app.{h,c}` 实现 `physlab_applet_t`（`on_enter`、`on_button`、`on_tick`、`render_strip`、`on_exit`）。
 2. 将 `<name>_app_ctx_t` 加入 `hub_core.h` 的 `hub_applet_storage_t`（`union`），在 `hub_core.c` 注册并递增 `HUB_APPLET_COUNT`。
-3. 如有新汉字，加入 `tools/gen_zh_font.py` 的 `STRINGS` 后重跑脚本并更新 `main/CMakeLists.txt`。
+3. 如有新汉字，加入 `tools/gen_zh_font.py` 的 `STRINGS` 后运行 `./lab font` 重新生成 `main/zh_font.c`。
 
-## 省电策略与性能/续航实测
+## 省电与运行观测
 
 - **三级背光与防误触唤醒**：常态 **`65%`** → 无操作 **`15 秒`** 降暗至 **`25%`**（再按任意键直接提亮并立即响应）→ 无操作 **`2 分钟`** 关背光并发送 `ST7789 Sleep In`（按任意键只负责唤醒并先刷新干净画面再亮屏，**吞掉该次按键整周期防误触**）。
-- **串口实时性能日志**：每次动画结束输出一行 `Perf: <N> frames in <T>ms (<FPS> FPS) | render avg=<X>ms max=<Y>ms | heap=<F> min=<M>`；启动时打印初始堆内存水位。
+- **串口实时性能日志**：每次动画结束输出一行 `Perf: <N> frames in <T>ms (<FPS> FPS) | render avg=<X>ms max=<Y>ms | heap=<F> min=<M>`（实测大富翁整屏滚动约 `32 FPS`）；启动时打印初始堆内存水位。
 - **拔线 5 分钟 NVS 放电记录**：运行期每 `5 分钟`向 NVS 环缓存（`72` 条 / `6 小时`）记录 `(uptime_min, SOC%, mV, pwr_state, rolls)`；重新接回电脑串口开机时自动打印上一轮放电摘要、掉电率 `%/h` 与估算满电续航小时数。
-- **无线状态**：当前保持纯离线（BLE/Wi-Fi 未启用），后续如需手机配规则或无线 OTA 可通过按需卡带启用。
+- **纯离线运行**：当前固件未启用 Wi-Fi / BLE 无线协议栈，最大化保留片内 RAM。
 
 ## 硬件与安全约束
 
@@ -83,7 +83,7 @@ apps/passport-hub/main/
 ./lab font       # 重新生成 apps/passport-hub/main/zh_font.c（如需改文案）
 ./lab preview    # 渲染 3×2 离线预览拼图
 ./lab build      # ESP-IDF v5.5.3 编译与体积检查
-./lab flash      # 真机烧录前请先确认目标串口（如 /dev/cu.usbmodem*）并经用户确认
+./lab flash      # 真机烧录（烧录前确认目标串口，如 /dev/cu.usbmodem*）
 ```
 
 ## 许可说明
