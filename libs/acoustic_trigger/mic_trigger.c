@@ -98,15 +98,11 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
                                 uint32_t count, bool speaker_active) {
     if (!mt || !samples || count == 0u) return MIC_EV_NONE;
 
-    // 1-pole DC blocker + frame MAV/peak/active-normalized hysteresis-ZCR stats (integer math).
-    int32_t zcr_thr = (int32_t)(mt->noise_floor_q8 >> 7); // 2 * floor_mav
-    if (zcr_thr < 64) zcr_thr = 64;
-
+    // 1-pole DC blocker + frame MAV/peak/hysteresis-ZCR stats (100% integer math).
     int32_t peak = 0;
     uint32_t sum_abs = 0u;
     uint16_t zcr = 0u;
-    uint32_t active_samples = 0u;
-    int8_t prev_sign = (mt->dc_prev_y > zcr_thr) ? 1 : ((mt->dc_prev_y < -zcr_thr) ? -1 : 0);
+    int8_t prev_sign = (mt->dc_prev_y > 32) ? 1 : ((mt->dc_prev_y < -32) ? -1 : 0);
     for (uint32_t i = 0; i < count; ++i) {
         int32_t x = (int32_t)samples[i];
         int32_t y = x - mt->dc_prev_x + ((mt->dc_prev_y * 253) >> 8);
@@ -115,24 +111,17 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
         mt->dc_prev_x = x;
         mt->dc_prev_y = y;
 
-        if (y > zcr_thr) {
+        if (y > 32) {
             if (prev_sign < 0) zcr++;
             prev_sign = 1;
-            active_samples++;
-        } else if (y < -zcr_thr) {
+        } else if (y < -32) {
             if (prev_sign > 0) zcr++;
             prev_sign = -1;
-            active_samples++;
         }
 
         int32_t ay = (y < 0) ? -y : y;
         if (ay > peak) peak = ay;
         sum_abs += (uint32_t)ay;
-    }
-
-    if (active_samples >= 24u && active_samples < count) {
-        uint32_t norm = ((uint32_t)zcr * count) / active_samples;
-        zcr = (norm > 255u) ? 255u : (uint16_t)norm;
     }
 
     const int32_t mav = (int32_t)(sum_abs / count);
@@ -207,13 +196,12 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
         if (base_mav < floor_mav) base_mav = floor_mav;
 
         bool is_second_cand = (mt->mode == MIC_TRIG_DOUBLE && mt->double_window_frames > 0u);
-        // Calibrated for ES8311 +18 dB desk capture (floor ~46-83, palm slap peak ~2200-2800).
         const int32_t min_peak = is_second_cand
-                                 ? ((floor_mav * 14 > 1800) ? (floor_mav * 14) : 1800)
-                                 : ((floor_mav * 18 > 2200) ? (floor_mav * 18) : 2200);
+                                 ? ((floor_mav * 16 > 2200) ? (floor_mav * 16) : 2200)
+                                 : ((floor_mav * 22 > 3000) ? (floor_mav * 22) : 3000);
         const int32_t min_mav  = is_second_cand
-                                 ? ((floor_mav * 3  > 240)  ? (floor_mav * 3)  : 240)
-                                 : ((floor_mav * 4  > 320)  ? (floor_mav * 4)  : 320);
+                                 ? ((floor_mav * 4  > 300)  ? (floor_mav * 4)  : 300)
+                                 : ((floor_mav * 5  > 400)  ? (floor_mav * 5)  : 400);
 
         if (!mt->cand_active) {
             if (mt->refractory_frames == 0u && mt->cooldown_frames == 0u &&
@@ -254,7 +242,7 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
                 uint8_t tail_pct = (tail_pct_u32 > 255u) ? 255u : (uint8_t)tail_pct_u32;
 
                 bool fast_decay      = (tail_mav * 10 <= mt->cand_mav_max * 5);
-                bool low_zcr         = (mt->cand_zcr <= 70u);
+                bool low_zcr         = (mt->cand_zcr <= 65u);
                 bool is_second       = mt->cand_is_second;
 
                 report_peak = mt->cand_peak_max;
