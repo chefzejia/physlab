@@ -21,6 +21,7 @@ static const char *TAG = "passport_hub";
 #define NVS_KEY_APPLET    "applet_idx"
 #define NVS_KEY_MODE      "mono_mode"
 #define NVS_KEY_MIC_MODE  "mic_mode"
+#define NVS_KEY_ORDER_N   "order_n"
 #define NVS_KEY_VOL_IDX   "vol_idx"
 #define NVS_KEY_BOOTS     "boots"
 #define NVS_KEY_BATT_LOG  "batt_log"
@@ -38,21 +39,24 @@ static uint32_t now_ms(void) {
 }
 
 static void load_prefs(uint8_t *applet_idx, uint8_t *mode_idx, uint8_t *mic_mode,
-                       uint8_t *vol_idx, uint32_t *boot_count) {
+                       uint8_t *order_n, uint8_t *vol_idx, uint32_t *boot_count) {
     *applet_idx = 0u;
     *mode_idx = SPINNER_MODE_CYBER_0_12;
     *mic_mode = MIC_TRIG_SINGLE;
+    *order_n = ORDER_DEFAULT_PLAYERS;
     *vol_idx = HUB_DEFAULT_VOL_IDX;
     *boot_count = 0u;
 
     nvs_handle_t h;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
 
-    uint8_t a = 0, m = 0, mm = 0, v = 0;
+    uint8_t a = 0, m = 0, mm = 0, on = 0, v = 0;
     uint32_t b = 0;
     if (nvs_get_u8(h, NVS_KEY_APPLET, &a) == ESP_OK && a < HUB_APPLET_COUNT) *applet_idx = a;
     if (nvs_get_u8(h, NVS_KEY_MODE, &m) == ESP_OK && m < SPINNER_MODE_COUNT) *mode_idx = m;
     if (nvs_get_u8(h, NVS_KEY_MIC_MODE, &mm) == ESP_OK && mm < MIC_TRIG_COUNT) *mic_mode = mm;
+    if (nvs_get_u8(h, NVS_KEY_ORDER_N, &on) == ESP_OK &&
+        on >= ORDER_MIN_PLAYERS && on <= ORDER_MAX_PLAYERS) *order_n = on;
     if (nvs_get_u8(h, NVS_KEY_VOL_IDX, &v) == ESP_OK && v < HUB_VOLUME_STEPS) *vol_idx = v;
     if (nvs_get_u32(h, NVS_KEY_BOOTS, &b) == ESP_OK) *boot_count = b;
 
@@ -61,12 +65,14 @@ static void load_prefs(uint8_t *applet_idx, uint8_t *mode_idx, uint8_t *mic_mode
     nvs_close(h);
 }
 
-static void save_prefs(uint8_t applet_idx, uint8_t mode_idx, uint8_t mic_mode, uint8_t vol_idx) {
+static void save_prefs(uint8_t applet_idx, uint8_t mode_idx, uint8_t mic_mode,
+                       uint8_t order_n, uint8_t vol_idx) {
     nvs_handle_t h;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
     (void)nvs_set_u8(h, NVS_KEY_APPLET, applet_idx);
     (void)nvs_set_u8(h, NVS_KEY_MODE, mode_idx);
     (void)nvs_set_u8(h, NVS_KEY_MIC_MODE, mic_mode);
+    (void)nvs_set_u8(h, NVS_KEY_ORDER_N, order_n);
     (void)nvs_set_u8(h, NVS_KEY_VOL_IDX, vol_idx);
     (void)nvs_commit(h);
     nvs_close(h);
@@ -161,9 +167,10 @@ void app_main(void) {
     ESP_ERROR_CHECK(nvs_err);
 
     uint8_t saved_applet = 0u, saved_mode = 0u, saved_mic_mode = MIC_TRIG_SINGLE;
+    uint8_t saved_order_n = ORDER_DEFAULT_PLAYERS;
     uint8_t saved_vol_idx = HUB_DEFAULT_VOL_IDX;
     uint32_t boot_count = 0u;
-    load_prefs(&saved_applet, &saved_mode, &saved_mic_mode, &saved_vol_idx, &boot_count);
+    load_prefs(&saved_applet, &saved_mode, &saved_mic_mode, &saved_order_n, &saved_vol_idx, &boot_count);
     uint32_t prev_session_id = load_and_print_prev_batt_log();
     batt_log_init(&s_batt_log, prev_session_id + 1u);
 
@@ -171,6 +178,7 @@ void app_main(void) {
     hub_init(&s_hub, saved_applet, saved_vol_idx, saved_mode,
              hw_seed[0], hw_seed[1], hw_seed[2], hw_seed[3]);
     hub_set_mic_mode_pref(&s_hub, saved_mic_mode);
+    hub_set_order_players_pref(&s_hub, saved_order_n);
     hub_rng_mix_u64(&s_hub.rng, ((uint64_t)boot_count << 32) ^ (uint64_t)esp_timer_get_time());
     hub_set_sfx_callback(&s_hub, audio_bridge_cb, &s_hub);
 
@@ -243,8 +251,8 @@ void app_main(void) {
 
     while (1) {
         uint32_t t = now_ms();
-        bool in_diag = (s_hub.screen == HUB_SCREEN_APPLET && s_hub.active_idx == 1u);
-        bool in_mono = (s_hub.screen == HUB_SCREEN_APPLET && s_hub.active_idx == 0u);
+        bool in_diag = (s_hub.screen == HUB_SCREEN_APPLET && s_hub.active_idx == HUB_APPLET_DIAG);
+        bool in_mono = (s_hub.screen == HUB_SCREEN_APPLET && s_hub.active_idx == HUB_APPLET_MONOPOLY);
         mic_trig_mode_t want_mic = MIC_TRIG_OFF;
         if (s_hub.power_state != HUB_PWR_SLEEP) {
             if (in_diag) want_mic = MIC_TRIG_SINGLE;
@@ -423,7 +431,7 @@ void app_main(void) {
         if (s_hub.prefs_dirty && !anim_active && !s_hub.ok_held &&
             (t - s_hub.prefs_dirty_ms >= NVS_SAVE_DELAY_MS)) {
             save_prefs(s_hub.active_idx, s_hub.monopoly_mode_pref,
-                       s_hub.mic_mode_pref, s_hub.volume_idx);
+                       s_hub.mic_mode_pref, s_hub.order_players_pref, s_hub.volume_idx);
             s_hub.prefs_dirty = false;
         }
 

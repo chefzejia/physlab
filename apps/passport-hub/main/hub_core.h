@@ -5,14 +5,18 @@
 #include <stdint.h>
 #include "hub_types.h"
 #include "applets/monopoly_app.h"
+#include "applets/order_app.h"
 #include "applets/board_diag_app.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define HUB_APPLET_COUNT   2u
-#define HUB_VOL_OSD_MS     1200u
+#define HUB_APPLET_MONOPOLY 0u
+#define HUB_APPLET_ORDER    1u
+#define HUB_APPLET_DIAG     2u
+#define HUB_APPLET_COUNT    3u
+#define HUB_VOL_OSD_MS      1200u
 
 typedef enum {
     HUB_SCREEN_HOME   = 0,
@@ -22,6 +26,7 @@ typedef enum {
 // Constant-RAM union: only the active cartridge occupies memory.
 typedef union {
     monopoly_app_ctx_t monopoly;
+    order_app_ctx_t order;
     board_diag_ctx_t diag;
 } hub_applet_storage_t;
 
@@ -37,6 +42,7 @@ typedef struct {
     uint8_t volume_idx;
     uint8_t monopoly_mode_pref;
     uint8_t mic_mode_pref;
+    uint8_t order_players_pref;
     bool prefs_dirty;
     uint32_t prefs_dirty_ms;
 
@@ -99,6 +105,7 @@ void hub_set_sfx_callback(hub_t *hub,
                           void *user);
 void hub_set_telemetry(hub_t *hub, const hub_telemetry_t *tel);
 void hub_set_mic_mode_pref(hub_t *hub, uint8_t mode);
+void hub_set_order_players_pref(hub_t *hub, uint8_t count);
 void hub_handle_button(hub_t *hub, const btn_event_t *ev, uint32_t now_ms);
 // Returns true if Hub or active cartridge wants continuous animation / refresh.
 bool hub_tick(hub_t *hub, uint32_t now_ms);

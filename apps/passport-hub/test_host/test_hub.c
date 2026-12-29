@@ -26,13 +26,13 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     hub_set_sfx_callback(&hub, record_sfx, NULL);
     assert(hub.screen == HUB_SCREEN_HOME && hub.selected_idx == 0);
 
-    // Home navigation wraps cleanly.
+    // Home navigation wraps cleanly across 3 cartridges.
     btn_event_t ev_down = { BTN_ID_DOWN, BTN_EV_PRESS_DOWN, 1000 };
     btn_event_t ev_up   = { BTN_ID_UP,   BTN_EV_PRESS_DOWN, 2000 };
     hub_handle_button(&hub, &ev_up, 100);
-    assert(hub.selected_idx == 1);
+    assert(hub.selected_idx == HUB_APPLET_DIAG);
     hub_handle_button(&hub, &ev_down, 120);
-    assert(hub.selected_idx == 0);
+    assert(hub.selected_idx == HUB_APPLET_MONOPOLY);
 
     // Enter Monopoly via PRESS_DOWN(OK).
     s_sfx_count = 0;
@@ -182,11 +182,11 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     hub_handle_button(&hub, &ok_rel4, 8200);
     assert(!hub.ignore_ok_until_release);
 
-    // Enter Board Self-Test & confirm clean union state, SFX_DIAG_SCALE, mic hit & volume OSD.
-    hub_handle_button(&hub, &ev_down, 9000);
-    assert(hub.selected_idx == 1);
+    // Enter Board Self-Test (index HUB_APPLET_DIAG = 2) & confirm clean union state.
+    hub_handle_button(&hub, &ev_up, 9000);
+    assert(hub.selected_idx == HUB_APPLET_DIAG);
     hub_handle_button(&hub, &ok_down, 9100);
-    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == 1);
+    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == HUB_APPLET_DIAG);
     hub_handle_button(&hub, &ok_rel, 9150);
     assert(hub.app_ctx.diag.pulse_count == 0u);
     hub_handle_button(&hub, &ok_down2, 9200);
@@ -406,6 +406,10 @@ static void test_zh_glyphs_and_bezel_mask(void) {
         "按键", "松开", "上键", "下键", "确定",
         "电池", "未检测", "喇叭", "按确定试音",
         "屏幕", "红", "绿", "蓝", "白", "长按确定返回",
+        "抽顺位", "传机盲抽", "选择人数", "上下调人数", "按确定开始抽签",
+        "第", "位", "翻牌", "长按上改人数", "号",
+        "按确定盖牌交棒", "按确定看结果", "本轮全员顺位", "确定重抽", "上下改人",
+        "人", "抽签",
     };
     for (size_t i = 0; i < sizeof(ui_strings) / sizeof(ui_strings[0]); ++i) {
         check_string(ui_strings[i]);
@@ -414,8 +418,8 @@ static void test_zh_glyphs_and_bezel_mask(void) {
     hub_t hub;
     hub_init(&hub, 0, HUB_DEFAULT_VOL_IDX, 0, 1, 2, 3, 4);
     uint16_t strip[UI_SCREEN_W * 20];
-    // Test Home + both applets render cleanly with exact 0 corner pixels.
-    for (int mode = 0; mode < 3; ++mode) {
+    // Test Home + all 3 applets render cleanly with exact 0 corner pixels.
+    for (int mode = 0; mode <= (int)HUB_APPLET_COUNT; ++mode) {
         if (mode == 0) {
             hub.screen = HUB_SCREEN_HOME;
         } else {
@@ -433,7 +437,7 @@ static void test_zh_glyphs_and_bezel_mask(void) {
     hub_telemetry_t missing = { .battery_pct = -1, .battery_mv = -1, .adc_mv = -1, .adc_glitches = 0 };
     hub_set_telemetry(&hub, &missing);
     hub.screen = HUB_SCREEN_APPLET;
-    hub.active_idx = 1;
+    hub.active_idx = HUB_APPLET_DIAG;
     for (int y0 = 0; y0 < UI_SCREEN_H; y0 += 20) {
         hub_render_strip(&hub, 200, y0, y0 + 20, strip, false);
     }
@@ -557,10 +561,10 @@ static void test_power_states_and_wake_swallow(void) {
 
     // Verify board_diag passive 20Hz polling does NOT prevent dim/sleep.
     hub_handle_button(&hub, &ok_rel, 201100);
-    hub_init(&hub, 1, HUB_DEFAULT_VOL_IDX, 0, 5, 6, 7, 8);
+    hub_init(&hub, HUB_APPLET_DIAG, HUB_DEFAULT_VOL_IDX, 0, 5, 6, 7, 8);
     hub_handle_button(&hub, &ok_down, 100);
     hub_handle_button(&hub, &ok_rel, 150);
-    assert(hub.active_idx == 1);
+    assert(hub.active_idx == HUB_APPLET_DIAG);
     assert(hub_tick(&hub, 15150)); // returns true (live diag), still transitions to DIM
     assert(hub.power_state == HUB_PWR_DIM);
     assert(!hub_tick(&hub, 120150));
@@ -913,6 +917,141 @@ static void test_mic_trigger_dsp(void) {
     printf("[PASS] mic knock DSP (ambient, speech/plosive/HF reject, echo blanking, clip slam, single, brisk/edge/consecutive double)\n");
 }
 
+static void test_order_draw_cartridge(void) {
+    // 1. 10,000 unbiased online Fisher-Yates draws for N=5 and N=12.
+    hub_rng_t rng;
+    hub_rng_seed(&rng, 0x123456789abcdef0ULL, 0xfedcba9876543210ULL, 42ULL, 99ULL);
+    const uint8_t ns[2] = { 5u, 12u };
+    for (int ci = 0; ci < 2; ++ci) {
+        uint8_t n = ns[ci];
+        uint32_t first_hist[ORDER_MAX_PLAYERS] = {0};
+        uint8_t deck[ORDER_MAX_PLAYERS];
+        for (uint32_t trial = 0; trial < 10000u; ++trial) {
+            order_deck_init(deck, n);
+            for (uint8_t idx = 0; idx < n; ++idx) {
+                order_deck_draw_at(deck, n, idx, &rng, (uint64_t)trial * 1315423911ULL + idx);
+            }
+            uint32_t seen = 0u;
+            for (uint8_t i = 0; i < n; ++i) {
+                assert(deck[i] >= 1u && deck[i] <= n);
+                uint32_t bit = 1u << (deck[i] - 1u);
+                assert((seen & bit) == 0u); // Zero duplicates!
+                seen |= bit;
+            }
+            assert(seen == ((1u << n) - 1u));
+            first_hist[deck[0] - 1u]++;
+        }
+        double expected = 10000.0 / (double)n;
+        for (uint8_t v = 0; v < n; ++v) {
+            assert(fabs((double)first_hist[v] - expected) < expected * 0.14);
+        }
+    }
+
+    // 2. Option A deterministic state machine + anti-mistake guards + mic ignored.
+    hub_t hub;
+    hub_init(&hub, HUB_APPLET_ORDER, HUB_DEFAULT_VOL_IDX, 0, 11, 22, 33, 44);
+    hub_set_sfx_callback(&hub, record_sfx, NULL);
+
+    btn_event_t ok_down = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 1000 };
+    btn_event_t ok_clk  = { BTN_ID_OK, BTN_EV_SHORT_CLICK, 1200 };
+    btn_event_t ok_rel  = { BTN_ID_OK, BTN_EV_RELEASE, 1200 };
+    btn_event_t up_down = { BTN_ID_UP, BTN_EV_PRESS_DOWN, 2000 };
+    btn_event_t dn_down = { BTN_ID_DOWN, BTN_EV_PRESS_DOWN, 3000 };
+    btn_event_t up_long = { BTN_ID_UP, BTN_EV_LONG_PRESS, 4000 };
+    btn_event_t mic_ev  = { BTN_ID_MIC, BTN_EV_MIC_TRIGGER, 5000 };
+
+    // Enter 抽顺位 from Home.
+    hub_handle_button(&hub, &ok_down, 100);
+    hub_handle_button(&hub, &ok_rel, 150);
+    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == HUB_APPLET_ORDER);
+    order_app_ctx_t *oc = &hub.app_ctx.order;
+    assert(oc->state == ORDER_STATE_SETUP && oc->player_count == ORDER_DEFAULT_PLAYERS);
+
+    // Clamp [2, 12] + boundary SFX.
+    for (int i = 0; i < 6; ++i) hub_handle_button(&hub, &dn_down, (uint32_t)(200 + i * 10));
+    assert(oc->player_count == ORDER_MIN_PLAYERS && s_last_sfx == SFX_VOL_STEP);
+    for (int i = 0; i < 12; ++i) hub_handle_button(&hub, &up_down, (uint32_t)(300 + i * 10));
+    assert(oc->player_count == ORDER_MAX_PLAYERS && s_last_sfx == SFX_VOL_STEP);
+    // Set N=3 for brisk full-round test.
+    for (int i = 0; i < 9; ++i) hub_handle_button(&hub, &dn_down, (uint32_t)(500 + i * 10));
+    assert(oc->player_count == 3u);
+
+    // Mic ignored in SETUP.
+    hub_handle_button(&hub, &mic_ev, 650);
+    assert(oc->state == ORDER_STATE_SETUP);
+
+    // Aborted exit-hold must NOT start round.
+    hub.host_iface.exit_holding = true;
+    hub_handle_button(&hub, &ok_clk, 700);
+    assert(oc->state == ORDER_STATE_SETUP);
+    hub.host_iface.exit_holding = false;
+
+    // Start round -> READY (card back). Saves order_players_pref = 3.
+    hub_handle_button(&hub, &ok_clk, 800);
+    assert(oc->state == ORDER_STATE_READY && oc->drawn_count == 0u && hub.order_players_pref == 3u);
+
+    // Mic, UP/DOWN short-press, and early bounce (<350 ms start guard) all ignored in READY.
+    hub_handle_button(&hub, &mic_ev, 900);
+    hub_handle_button(&hub, &up_down, 910);
+    hub_handle_button(&hub, &dn_down, 920);
+    hub_handle_button(&hub, &ok_clk, 1000);
+    assert(oc->state == ORDER_STATE_READY && oc->drawn_count == 0u);
+
+    // Long-press UP returns to SETUP, then restart round.
+    hub_handle_button(&hub, &up_long, 1200);
+    assert(oc->state == ORDER_STATE_SETUP);
+    hub_handle_button(&hub, &ok_clk, 1300);
+    assert(oc->state == ORDER_STATE_READY);
+
+    // Draw all 3 players (single-step live slot flow: READY -> FLIPPING -> REVEALED -> ... -> DONE).
+    uint32_t t = 1700;
+    for (uint8_t p = 0; p < 3u; ++p) {
+        hub_handle_button(&hub, &ok_clk, t);
+        assert(oc->state == ORDER_STATE_FLIPPING);
+        assert(hub_tick(&hub, t + 100u));
+        assert(oc->state == ORDER_STATE_FLIPPING);
+        hub_handle_button(&hub, &mic_ev, t + 120u);
+        hub_handle_button(&hub, &ok_clk, t + 130u);
+        assert(oc->state == ORDER_STATE_FLIPPING);
+        assert(!hub_tick(&hub, t + ORDER_FLIP_MS));
+        assert(oc->drawn_count == (uint8_t)(p + 1u));
+        uint32_t rev_t = t + ORDER_FLIP_MS;
+
+        if (p + 1u < 3u) {
+            assert(oc->state == ORDER_STATE_REVEALED);
+            // Early double-tap (<600 ms step guard) MUST be ignored!
+            hub_handle_button(&hub, &ok_clk, rev_t + 300u);
+            assert(oc->state == ORDER_STATE_REVEALED && oc->drawn_count == (uint8_t)(p + 1u));
+            // Mic, UP/DOWN short-press & aborted exit-hold ignored while revealed.
+            hub_handle_button(&hub, &mic_ev, rev_t + 350u);
+            hub_handle_button(&hub, &dn_down, rev_t + 360u);
+            hub.host_iface.exit_holding = true;
+            hub_handle_button(&hub, &ok_clk, rev_t + ORDER_STEP_GUARD_MS + 10u);
+            hub.host_iface.exit_holding = false;
+            assert(oc->state == ORDER_STATE_REVEALED && oc->drawn_count == (uint8_t)(p + 1u));
+            t = rev_t + ORDER_STEP_GUARD_MS + 20u;
+        } else {
+            // Last player flips directly into DONE (no extra click!).
+            assert(oc->state == ORDER_STATE_DONE && s_last_sfx == SFX_LOCK_JACKPOT);
+            t = rev_t;
+        }
+    }
+
+    // Confirm drawn permutation is exact {1,2,3}.
+    uint32_t seen = (1u << (oc->deck[0] - 1u)) | (1u << (oc->deck[1] - 1u)) | (1u << (oc->deck[2] - 1u));
+    assert(seen == 0x7u);
+
+    // DONE guard (<600 ms) blocks early OK, then reshuffles cleanly; UP returns to SETUP.
+    hub_handle_button(&hub, &ok_clk, t + 250u);
+    assert(oc->state == ORDER_STATE_DONE);
+    hub_handle_button(&hub, &ok_clk, t + ORDER_STEP_GUARD_MS + 20u);
+    assert(oc->state == ORDER_STATE_READY && oc->drawn_count == 0u);
+    hub_handle_button(&hub, &up_long, t + 900u);
+    assert(oc->state == ORDER_STATE_SETUP);
+
+    printf("[PASS] order draw cartridge (Fisher-Yates 10k x2, live slots, 350/600ms guards, mic ignore)\n");
+}
+
 int main(void) {
     test_hub_lifecycle_and_release_isolation();
     test_power_states_and_wake_swallow();
@@ -921,6 +1060,7 @@ int main(void) {
     test_adc_button_decoder();
     test_synth_audio();
     test_mic_trigger_dsp();
+    test_order_draw_cartridge();
     test_zh_glyphs_and_bezel_mask();
     printf("ALL HUB HOST TESTS PASSED!\n");
     return 0;

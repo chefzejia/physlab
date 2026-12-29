@@ -124,6 +124,7 @@ struct hub_host {
     uint8_t volume_pct;
     uint8_t monopoly_mode_pref; // Saved mode index for Monopoly cartridge
     uint8_t mic_mode_pref;      // Saved acoustic trigger mode (mic_trig_mode_t)
+    uint8_t order_players_pref; // Saved player count (2..12) for Order cartridge
     bool prefs_dirty;
     bool exit_holding; // True while holding OK past HUB_EXIT_SHOW_MS to return Home
 
@@ -131,6 +132,7 @@ struct hub_host {
     void (*adjust_volume)(void *user, int delta_steps);
     void (*save_monopoly_mode)(void *user, uint8_t mode_idx);
     void (*save_mic_mode)(void *user, uint8_t mode);
+    void (*save_order_players)(void *user, uint8_t count);
     void (*record_roll)(void *user);
     void (*request_redraw)(void *user);
     void *user;
@@ -147,7 +149,8 @@ typedef struct {
 
 typedef enum {
     APPLET_ICON_MONOPOLY = 0,
-    APPLET_ICON_DIAG     = 1
+    APPLET_ICON_ORDER    = 1,
+    APPLET_ICON_DIAG     = 2
 } applet_icon_kind_t;
 
 // Thin 5-callback Cartridge Contract (pure C, zero dynamic allocation).

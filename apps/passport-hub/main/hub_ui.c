@@ -18,6 +18,30 @@ static void draw_monopoly_emblem_row(rgb_t *row, int y) {
     ui_draw_sparkle5_row(row, y, 162, 82, FC_GOLD_HI, 1);
 }
 
+static void draw_order_emblem_row(rgb_t *row, int y) {
+    // Recessed toy-console screen (x=62..178, y=74..138) with 3 stepped draw cards.
+    const int fx0 = 62, fy0 = 74, fx1 = 178, fy1 = 138;
+    if (y < fy0 || y > fy1) return;
+    ui_draw_card_row(row, y, fx0, fy0, fx1, fy1, 8, 2,
+                     FC_NAVY_SCREEN, FC_INK, false, 0, 0, FC_INK);
+    // Back card 3 (right, slightly lower)
+    ui_draw_card_row(row, y, 134, 92, 168, 128, 5, 2, FC_PAPER, FC_INK, true, 2, 2, FC_INK);
+    if (y >= 102 && y <= 118) {
+        ui_draw_mixed_text_row(row, y, 148, 102, "3", 1, FC_SLATE_INK, 255);
+    }
+    // Middle card 2 (left, slightly lower)
+    ui_draw_card_row(row, y, 72, 92, 106, 128, 5, 2, FC_PAPER, FC_INK, true, 2, 2, FC_INK);
+    if (y >= 102 && y <= 118) {
+        ui_draw_mixed_text_row(row, y, 84, 102, "2", 1, FC_BLUE, 255);
+    }
+    // Front card 1 (center, elevated gold hero card)
+    ui_draw_card_row(row, y, 101, 82, 139, 124, 6, 2, FC_GOLD, FC_INK, true, 2, 2, FC_INK);
+    if (y >= 95 && y <= 111) {
+        ui_draw_mixed_text_row(row, y, 116, 95, "1", 1, FC_INK, 255);
+    }
+    ui_draw_sparkle5_row(row, y, 154, 79, FC_GOLD_HI, 1);
+}
+
 static void draw_diag_emblem_row(rgb_t *row, int y) {
     // Recessed toy-console scope screen (x=62..178, y=74..138).
     const int fx0 = 62, fy0 = 74, fx1 = 178, fy1 = 138;
@@ -56,9 +80,16 @@ void hub_ui_render_home_strip(uint8_t selected_idx, const hub_render_ctx_t *rctx
     if (y1 > UI_SCREEN_H) y1 = UI_SCREEN_H;
 
     const physlab_applet_t *app = hub_get_applet(selected_idx);
-    const bool is_diag = (app->icon_kind == APPLET_ICON_DIAG);
-    const rgb_t header_c = is_diag ? FC_EMERALD : FC_RED;
-    const rgb_t header_dk = is_diag ? FC_EMERALD_DK : FC_RED_DARK;
+    const applet_icon_kind_t icon = app->icon_kind;
+    rgb_t header_c = FC_RED;
+    rgb_t header_dk = FC_RED_DARK;
+    if (icon == APPLET_ICON_ORDER) {
+        header_c = FC_BLUE;
+        header_dk = FC_BLUE_DK;
+    } else if (icon == APPLET_ICON_DIAG) {
+        header_c = FC_EMERALD;
+        header_dk = FC_EMERALD_DK;
+    }
 
     rgb_t row[UI_SCREEN_W];
 
@@ -83,8 +114,9 @@ void hub_ui_render_home_strip(uint8_t selected_idx, const hub_render_ctx_t *rctx
                          FC_PAPER, FC_INK, true, 3, 3, FC_INK);
 
         if (y >= cy0 && y <= cy1) {
-            if (is_diag) draw_diag_emblem_row(row, y);
-            else         draw_monopoly_emblem_row(row, y);
+            if (icon == APPLET_ICON_DIAG)       draw_diag_emblem_row(row, y);
+            else if (icon == APPLET_ICON_ORDER) draw_order_emblem_row(row, y);
+            else                                draw_monopoly_emblem_row(row, y);
 
             // Side browse triangle cursors
             ui_draw_triangle_cursor_row(row, y, 36, 106, false, header_c, 6);

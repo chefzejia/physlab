@@ -22,6 +22,7 @@ static const uint8_t s_volume_ladder[HUB_VOLUME_STEPS] = {
 
 static const physlab_applet_t *const s_applets[HUB_APPLET_COUNT] = {
     &g_applet_monopoly,
+    &g_applet_order,
     &g_applet_board_diag,
 };
 
@@ -292,6 +293,15 @@ static void host_save_mic_mode(void *user, uint8_t mode) {
     }
 }
 
+static void host_save_order_players(void *user, uint8_t count) {
+    hub_t *hub = (hub_t *)user;
+    if (count >= ORDER_MIN_PLAYERS && count <= ORDER_MAX_PLAYERS) {
+        hub->order_players_pref = count;
+        hub->host_iface.order_players_pref = count;
+        hub->prefs_dirty = true;
+    }
+}
+
 static void host_record_roll(void *user) {
     hub_t *hub = (hub_t *)user;
     hub->session_rolls++;
@@ -317,6 +327,7 @@ void hub_init(hub_t *hub, uint8_t saved_applet_idx, uint8_t saved_vol_idx,
     hub->volume_idx = (saved_vol_idx < HUB_VOLUME_STEPS) ? saved_vol_idx : HUB_DEFAULT_VOL_IDX;
     hub->monopoly_mode_pref = (saved_monopoly_mode < SPINNER_MODE_COUNT) ? saved_monopoly_mode : 0u;
     hub->mic_mode_pref = MIC_TRIG_SINGLE;
+    hub->order_players_pref = ORDER_DEFAULT_PLAYERS;
     hub->telemetry.battery_pct = -1;
     hub->telemetry.battery_mv = -1;
     hub->telemetry.adc_mv = -1;
@@ -333,10 +344,12 @@ void hub_init(hub_t *hub, uint8_t saved_applet_idx, uint8_t saved_vol_idx,
     hub->host_iface.volume_pct = hub_volume_from_index(hub->volume_idx);
     hub->host_iface.monopoly_mode_pref = hub->monopoly_mode_pref;
     hub->host_iface.mic_mode_pref = hub->mic_mode_pref;
+    hub->host_iface.order_players_pref = hub->order_players_pref;
     hub->host_iface.play_sfx = host_play_sfx;
     hub->host_iface.adjust_volume = host_adjust_volume;
     hub->host_iface.save_monopoly_mode = host_save_monopoly_mode;
     hub->host_iface.save_mic_mode = host_save_mic_mode;
+    hub->host_iface.save_order_players = host_save_order_players;
     hub->host_iface.record_roll = host_record_roll;
     hub->host_iface.request_redraw = host_request_redraw;
     hub->host_iface.user = hub;
@@ -359,6 +372,12 @@ void hub_set_mic_mode_pref(hub_t *hub, uint8_t mode) {
     if (!hub || mode >= MIC_TRIG_COUNT) return;
     hub->mic_mode_pref = mode;
     hub->host_iface.mic_mode_pref = mode;
+}
+
+void hub_set_order_players_pref(hub_t *hub, uint8_t count) {
+    if (!hub || count < ORDER_MIN_PLAYERS || count > ORDER_MAX_PLAYERS) return;
+    hub->order_players_pref = count;
+    hub->host_iface.order_players_pref = count;
 }
 
 static void enter_selected_applet(hub_t *hub, uint32_t now_ms) {
@@ -540,7 +559,7 @@ bool hub_tick(hub_t *hub, uint32_t now_ms) {
             if (app_busy) {
                 anim = true;
                 // Do not treat board_diag's passive live telemetry poll as user activity.
-                if (hub->active_idx != 1u) {
+                if (hub->active_idx != HUB_APPLET_DIAG) {
                     hub->last_activity_ms = now_ms;
                 }
             }
@@ -579,7 +598,7 @@ int32_t hub_next_wakeup_ms(const hub_t *hub, uint32_t now_ms) {
         if (rem < 0) rem = 0;
         if (best < 0 || rem < best) best = rem;
     }
-    if (hub->screen == HUB_SCREEN_APPLET && hub->active_idx == 0u &&
+    if (hub->screen == HUB_SCREEN_APPLET && hub->active_idx == HUB_APPLET_MONOPOLY &&
         hub->app_ctx.monopoly.mode_osd_active) {
         int32_t rem = (int32_t)(hub->app_ctx.monopoly.mode_osd_until_ms - now_ms);
         if (rem < 0) rem = 0;

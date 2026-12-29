@@ -35,6 +35,7 @@ static inline rgb_t mk_rgb(uint8_t r, uint8_t g, uint8_t b) {
 #define FC_GOLD        mk_rgb(242, 183, 5)   // #F2B705 Mario coin gold
 #define FC_GOLD_HI     mk_rgb(255, 228, 122) // #FFE47A crisp gold glint
 #define FC_BLUE        mk_rgb(42, 104, 200)  // #2A68C8 cobalt blue
+#define FC_BLUE_DK     mk_rgb(26, 68, 138)   // #1A448A dim bar on cobalt header
 #define FC_EMERALD     mk_rgb(34, 158, 94)   // #229E5E emerald utility header
 #define FC_EMERALD_DK  mk_rgb(22, 110, 64)   // #166E40 dim bar on emerald header
 #define FC_MINT_BRIGHT mk_rgb(76, 232, 146)  // #4CE892 active bar on dark screen

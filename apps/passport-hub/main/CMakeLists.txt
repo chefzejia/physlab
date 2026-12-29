@@ -9,6 +9,7 @@ idf_component_register(
         "zh_font.c"
         "applets/monopoly_core.c"
         "applets/monopoly_app.c"
+        "applets/order_app.c"
         "applets/board_diag_app.c"
         "hw_display.c"
         "hw_i2c_batt.c"
