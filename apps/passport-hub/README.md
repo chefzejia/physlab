@@ -80,7 +80,7 @@ apps/passport-hub/main/
 ```bash
 # 在仓库根目录一键运行：
 ./lab check      # 文档链接 + 主机 ASan/UBSan 全测 + 离线黑盒声学 Eval
-./lab font       # 重新生成 apps/passport-hub/main/zh_font.c（如需改文案）
+./lab font       # 仅改中文文案时重跑（依赖 macOS 系统字体 Hiragino Sans GB / Menlo；预生成字库已入仓，构建固件无需执行）
 ./lab preview    # 渲染 3×2 离线预览拼图
 ./lab build      # ESP-IDF v5.5.3 编译与体积检查
 ./lab flash      # 真机烧录（烧录前确认目标串口，如 /dev/cu.usbmodem*）
