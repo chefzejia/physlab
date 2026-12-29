@@ -2,7 +2,6 @@
 #include "hub_core.h"
 #include "ui_gfx.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 

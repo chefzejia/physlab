@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hub_types.h"
+#include "zh_font.h"
 #include "applets/monopoly_app.h"
 #include "applets/order_app.h"
 #include "applets/board_diag_app.h"
@@ -69,6 +70,10 @@ typedef struct {
 
     hub_host_t host_iface;
 } hub_t;
+
+// App-specific Chinese glyph table (generated into main/zh_font.c by tools/gen_zh_font.py).
+extern const uint32_t g_zh_glyph_count;
+extern const zh_glyph_t g_zh_glyphs[];
 
 // --- Shared Volume Ladder ---
 uint8_t hub_volume_from_index(uint8_t idx);

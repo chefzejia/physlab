@@ -3,7 +3,6 @@
 #include "ui_gfx.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static uint8_t clamp_players(uint8_t n) {
@@ -527,13 +526,8 @@ static void order_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
 }
 
 const physlab_applet_t g_applet_order = {
-    .id           = "order",
     .title_zh     = "抽顺位",
     .subtitle_zh  = "2-12人 顺位抽签",
-    .category_zh  = "",
-    .accent_r     = 42,
-    .accent_g     = 104,
-    .accent_b     = 200,
     .icon_kind    = APPLET_ICON_ORDER,
     .on_enter     = order_on_enter,
     .on_button    = order_on_button,

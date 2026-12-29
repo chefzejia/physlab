@@ -60,11 +60,11 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     assert(hub.app_ctx.monopoly.spinner.history.count == 0u);
     assert(hub.session_rolls == 0u);
 
-    // Exit bar stays 0 before 300ms; at 300ms+ holding OK cancels accidental spin cleanly!
-    (void)hub_tick(&hub, 2250);
+    // Exit bar stays 0 before 500ms (aligned with DEC_LONG_PRESS_US); at 500ms+ holding OK cancels spin cleanly!
+    (void)hub_tick(&hub, 2450);
     assert(hub.exit_hold_progress == 0.0f && !hub.host_iface.exit_holding);
-    assert(hub_next_wakeup_ms(&hub, 2250) == 50);
-    (void)hub_tick(&hub, 2650); // 650ms held => halfway (350/700 = 0.5)
+    assert(hub_next_wakeup_ms(&hub, 2450) == 50);
+    (void)hub_tick(&hub, 2850); // 850ms held => halfway ((850-500)/700 = 0.5)
     assert(hub.exit_hold_progress > 0.45f && hub.exit_hold_progress < 0.55f);
     assert(hub.host_iface.exit_holding);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
@@ -74,8 +74,8 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     assert(s_last_sfx != SFX_LOCK_NORMAL && s_last_sfx != SFX_LOCK_HIGH &&
            s_last_sfx != SFX_LOCK_JACKPOT && s_last_sfx != SFX_LOCK_ZERO);
 
-    btn_event_t ok_rel2 = { BTN_ID_OK, BTN_EV_RELEASE, 2700000 };
-    hub_handle_button(&hub, &ok_rel2, 2700);
+    btn_event_t ok_rel2 = { BTN_ID_OK, BTN_EV_RELEASE, 2900000 };
+    hub_handle_button(&hub, &ok_rel2, 2900);
     assert(!hub.ok_held && hub.exit_hold_progress == 0.0f && !hub.host_iface.exit_holding);
     assert(hub_consume_dirty(&hub));
     assert(hub.screen == HUB_SCREEN_APPLET);
@@ -86,56 +86,61 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     spinner_mode_t m0 = hub.app_ctx.monopoly.spinner.mode;
     mic_trig_mode_t mic0 = hub.app_ctx.monopoly.mic_mode;
     s_last_sfx = SFX_NONE;
-    btn_event_t ev_down_click = { BTN_ID_DOWN, BTN_EV_SHORT_CLICK, 2850000 };
-    btn_event_t ev_up_click   = { BTN_ID_UP,   BTN_EV_SHORT_CLICK, 2860000 };
-    hub_handle_button(&hub, &ev_down, 2800);
-    hub_handle_button(&hub, &ev_down_click, 2850);
-    hub_handle_button(&hub, &ev_up, 2860);
-    hub_handle_button(&hub, &ev_up_click, 2870);
+    btn_event_t ev_down_click = { BTN_ID_DOWN, BTN_EV_SHORT_CLICK, 3050000 };
+    btn_event_t ev_up_click   = { BTN_ID_UP,   BTN_EV_SHORT_CLICK, 3060000 };
+    hub_handle_button(&hub, &ev_down, 3000);
+    hub_handle_button(&hub, &ev_down_click, 3050);
+    hub_handle_button(&hub, &ev_up, 3060);
+    hub_handle_button(&hub, &ev_up_click, 3070);
     assert(hub.app_ctx.monopoly.spinner.mode == m0);
     assert(hub.app_ctx.monopoly.mic_mode == mic0);
     assert(hub.volume_idx == vol_before);
     assert(!hub.app_ctx.monopoly.mode_osd_active && !hub.vol_osd_active);
     assert(s_last_sfx == SFX_NONE);
 
-    // Long-press UP cycles dice mode.
-    btn_event_t ev_up_long = { BTN_ID_UP, BTN_EV_LONG_PRESS, 2900000 };
-    hub_handle_button(&hub, &ev_up_long, 2900);
+    // Long-press UP cycles dice mode and stamps fresh prefs_dirty_ms debounce timestamp.
+    hub.prefs_dirty = false;
+    hub.prefs_dirty_ms = 100u;
+    btn_event_t ev_up_long = { BTN_ID_UP, BTN_EV_LONG_PRESS, 3100000 };
+    hub_handle_button(&hub, &ev_up_long, 3100);
     assert(hub.app_ctx.monopoly.spinner.mode == (spinner_mode_t)((m0 + 1) % SPINNER_MODE_COUNT));
     assert(hub.volume_idx == vol_before);
     assert(s_last_sfx == SFX_MODE_SWITCH);
     assert(hub.app_ctx.monopoly.mode_osd_active);
+    assert(hub.prefs_dirty && hub.prefs_dirty_ms == 3100u);
 
-    // Long-press DOWN cycles mic mode: SINGLE -> DOUBLE -> OFF -> SINGLE.
-    btn_event_t ev_down_long = { BTN_ID_DOWN, BTN_EV_LONG_PRESS, 2950000 };
-    hub_handle_button(&hub, &ev_down_long, 2950);
+    // Long-press DOWN cycles mic mode: SINGLE -> DOUBLE -> OFF -> SINGLE (also stamps prefs_dirty_ms).
+    hub.prefs_dirty = false;
+    btn_event_t ev_down_long = { BTN_ID_DOWN, BTN_EV_LONG_PRESS, 3150000 };
+    hub_handle_button(&hub, &ev_down_long, 3150);
     assert(hub.app_ctx.monopoly.mic_mode == MIC_TRIG_DOUBLE && hub.mic_mode_pref == MIC_TRIG_DOUBLE);
-    hub_handle_button(&hub, &ev_down_long, 2980);
+    assert(hub.prefs_dirty && hub.prefs_dirty_ms == 3150u);
+    hub_handle_button(&hub, &ev_down_long, 3180);
     assert(hub.app_ctx.monopoly.mic_mode == MIC_TRIG_OFF && hub.mic_mode_pref == MIC_TRIG_OFF);
     // Acoustic trigger ignored when MIC_TRIG_OFF.
-    btn_event_t mic_ev = { BTN_ID_MIC, BTN_EV_MIC_TRIGGER, 2990000 };
-    hub_handle_button(&hub, &mic_ev, 2990);
+    btn_event_t mic_ev = { BTN_ID_MIC, BTN_EV_MIC_TRIGGER, 3190000 };
+    hub_handle_button(&hub, &mic_ev, 3190);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
     // Switch back to SINGLE for live acoustic roll test.
-    hub_handle_button(&hub, &ev_down_long, 3000);
+    hub_handle_button(&hub, &ev_down_long, 3200);
     assert(hub.app_ctx.monopoly.mic_mode == MIC_TRIG_SINGLE);
     // Zero-burn Mode OSD: hub_tick returns false while waiting, then dirties once on expiry.
-    assert(!hub_tick(&hub, 3300));
+    assert(!hub_tick(&hub, 3500));
     assert(hub.app_ctx.monopoly.mode_osd_active);
-    assert(!hub_tick(&hub, 4250));
+    assert(!hub_tick(&hub, 4450));
     assert(!hub.app_ctx.monopoly.mode_osd_active);
     assert(hub_consume_dirty(&hub));
 
     // Acoustic trigger spins cleanly when IDLE and ignores while already spinning.
-    hub_handle_button(&hub, &mic_ev, 4400);
+    hub_handle_button(&hub, &mic_ev, 4600);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
     uint8_t mic_target = hub.app_ctx.monopoly.spinner.target_value;
-    hub_handle_button(&hub, &mic_ev, 4550); // Ignored during SPINNING
+    hub_handle_button(&hub, &mic_ev, 4750); // Ignored during SPINNING
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
     assert(hub.app_ctx.monopoly.spinner.target_value == mic_target);
     // Cancel / finish spin before slam-stop test.
-    (void)hub_tick(&hub, 4920);
-    (void)hub_tick(&hub, 5900);
+    (void)hub_tick(&hub, 5120);
+    (void)hub_tick(&hub, 6100);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
     assert(hub.session_rolls == 1u);
 
@@ -168,10 +173,10 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     assert(hub.session_rolls == 3u);
     (void)hub_tick(&hub, 7000);
 
-    // Full 1000ms hold exits cleanly to Home and isolates release.
+    // Full 1200ms hold exits cleanly to Home and isolates release.
     btn_event_t ok_down4 = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 7100000 };
     hub_handle_button(&hub, &ok_down4, 7100);
-    assert(!hub_tick(&hub, 8100));
+    assert(!hub_tick(&hub, 8300));
     assert(hub.screen == HUB_SCREEN_HOME);
     assert(s_last_sfx == SFX_HUB_EXIT);
     assert(hub.ignore_ok_until_release);
@@ -326,10 +331,11 @@ static void test_synth_audio(void) {
         synth_render(&syn, buf, 512);
         for (int f = 0; f < 512; ++f) assert(buf[f] == 0);
     }
-    // Stress test: simultaneous 4-note jackpot + ratchet stays bounded and decays to exact 0.
+    // Stress test: simultaneous loud voices cross |x|=39321 and clamp continuously at 26865 (no jump to 31456).
     synth_init(&syn, 100u);
-    synth_trigger(&syn, SFX_LOCK_JACKPOT, 1.0f);
-    synth_trigger(&syn, SFX_RATCHET_TICK, 1.0f);
+    for (int i = 0; i < 4; ++i) {
+        synth_trigger(&syn, SFX_LOCK_NORMAL, 1.0f);
+    }
     {
         int32_t peak = 0;
         int64_t frames = 0;
@@ -337,12 +343,13 @@ static void test_synth_audio(void) {
             synth_render(&syn, buf, 512);
             for (int f = 0; f < 512; ++f) {
                 int32_t a = abs((int)buf[f]);
+                assert(a <= 26865);
                 if (a > peak) peak = a;
             }
             frames += 512;
         }
         assert(!synth_has_active_voices(&syn));
-        assert(peak > 1000 && peak <= 32767);
+        assert(peak == 26865); // Confirms overload entered clamp continuously at cubic peak.
         synth_render(&syn, buf, 512);
         for (int f = 0; f < 512; ++f) assert(buf[f] == 0);
     }
@@ -395,25 +402,6 @@ static void test_zh_glyphs_and_bezel_mask(void) {
         const physlab_applet_t *a = hub_get_applet(i);
         check_string(a->title_zh);
         check_string(a->subtitle_zh);
-        check_string(a->category_zh);
-    }
-    const char *ui_strings[] = {
-        "首页", "大富翁", "步数滚筒", "硬件检测",
-        "上下切换 确定进入", "返回首页",
-        "均匀", "单骰",
-        "按确定摇步数", "摇号中", "原地不动", "前进", "最大", "步",
-        "记录", "音量", "静音", "长按上切模式 下切声控", "上下调音量",
-        "声控", "关", "单拍", "双拍", "麦克风", "待机", "触发", "闭锁",
-        "按键", "松开", "上键", "下键", "确定",
-        "电池", "未检测", "喇叭", "按确定试音",
-        "屏幕", "红", "绿", "蓝", "白", "长按确定返回",
-        "抽顺位", "传机盲抽", "选择人数", "上下调人数", "按确定开始抽签",
-        "第", "位", "翻牌", "长按上改人数", "号",
-        "按确定盖牌交棒", "按确定看结果", "本轮全员顺位", "确定重抽", "上下改人",
-        "人", "抽签",
-    };
-    for (size_t i = 0; i < sizeof(ui_strings) / sizeof(ui_strings[0]); ++i) {
-        check_string(ui_strings[i]);
     }
 
     hub_t hub;
@@ -489,7 +477,7 @@ static void test_zh_glyphs_and_bezel_mask(void) {
         assert(glint_px > 50 && fill_px > 400 && shadow_px > 100 && blend_px > 400);
     }
 
-    printf("[PASS] Chinese UTF-8 glyphs (%u) & R=30 bezel mask across Home + 2 applets\n",
+    printf("[PASS] Chinese UTF-8 glyphs (%u) & R=30 bezel mask across Home + 3 applets\n",
            g_zh_glyph_count);
 }
 
@@ -622,300 +610,105 @@ static void test_batt_log_ring_and_summary(void) {
     printf("[PASS] battery discharge ring logger, wraparound & summary math\n");
 }
 
-static void test_mic_trigger_dsp(void) {
-    int16_t pcm[MIC_FRAME_SAMPLES];
+static void test_mic_trigger_api_boundaries(void) {
     mic_trigger_t mt;
-    uint32_t rng = 0x13579bdfu;
+    int16_t pcm[MIC_FRAME_SAMPLES];
+    memset(pcm, 0, sizeof(pcm));
 
-    // Helper: fill +18 dB ambient noise (~50 peak, MAV ~25).
-    #define FILL_AMBIENT() do { \
-        for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) { \
-            rng = rng * 1664525u + 1013904223u; \
-            pcm[i] = (int16_t)(((int32_t)(rng >> 16) % 101) - 50); \
-        } \
-    } while (0)
-
-    // Helper: synthesize one table knock with configurable amplitude, offset, tau, freq.
-    mic_status_t ev_status;
-    memset(&ev_status, 0, sizeof(ev_status));
-    #define SEND_KNOCK_EX(mode_mt, speaker_flag, amp, offset_samples, tau_samples, freq_hz, frames, out_ev) do { \
-        uint32_t total_f = (frames); \
-        for (uint32_t kf = 0; kf < total_f; ++kf) { \
-            for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) { \
-                int32_t raw_idx = (int32_t)(kf * MIC_FRAME_SAMPLES + i) - (int32_t)(offset_samples); \
-                float s = 0.0f; \
-                if (raw_idx >= 0) { \
-                    float idx = (float)raw_idx; \
-                    float env = (raw_idx < 24) ? (idx / 24.0f) : expf(-(idx - 24.0f) / (float)(tau_samples)); \
-                    s = sinf(2.0f * 3.14159265f * (float)(freq_hz) * idx / 24000.0f) * (float)(amp) * env; \
-                } else { \
-                    rng = rng * 1664525u + 1013904223u; \
-                    s = (float)(((int32_t)(rng >> 16) % 101) - 50); \
-                } \
-                if (s > 32767.0f) s = 32767.0f; \
-                if (s < -32767.0f) s = -32767.0f; \
-                pcm[i] = (int16_t)s; \
-            } \
-            mic_event_t r__ = mic_trigger_process(&(mode_mt), pcm, MIC_FRAME_SAMPLES, (speaker_flag)); \
-            if (r__ != MIC_EV_NONE) { \
-                (out_ev) = r__; \
-                ev_status = (mode_mt).status; \
-            } \
-        } \
-    } while (0)
-
-    #define SEND_KNOCK(mode_mt, speaker_flag, out_ev) \
-        SEND_KNOCK_EX((mode_mt), (speaker_flag), 9000.0f, 0u, 200.0f, 320.0f, 6u, (out_ev))
-
-    // 1. Ambient noise warmup & steady tracking -> 0 triggers.
+    // NULL / zero-count guards must fail safe without crashing.
+    assert(mic_trigger_process(NULL, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
     mic_trigger_init(&mt, MIC_TRIG_SINGLE);
-    for (int f = 0; f < 60; ++f) {
-        FILL_AMBIENT();
+    assert(mic_trigger_process(&mt, NULL, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
+    assert(mic_trigger_process(&mt, pcm, 0u, false) == MIC_EV_NONE);
+
+    // MIC_TRIG_OFF never triggers even on strong knocks.
+    mic_trigger_init(&mt, MIC_TRIG_OFF);
+    for (int f = 0; f < 30; ++f) {
         assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
     }
-    assert(mt.status.floor_mav >= 20 && mt.status.floor_mav <= 80);
-
-    // 2. Sustained loud speech/laughter (450 ms modulated harmonic tone) -> 0 triggers!
-    uint32_t sample_idx = 0u;
-    for (int f = 0; f < 42; ++f) {
+    for (int f = 0; f < 8; ++f) {
         for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) {
-            float t = (float)sample_idx++ / 24000.0f;
-            float w = 0.50f * sinf(2.0f * 3.14159265f * 220.0f * t) +
-                      0.32f * sinf(2.0f * 3.14159265f * 440.0f * t) +
-                      0.18f * sinf(2.0f * 3.14159265f * 660.0f * t);
-            pcm[i] = (int16_t)(w * 2800.0f);
+            pcm[i] = (int16_t)(sinf(2.0f * 3.14159265f * 320.0f * (float)(f * (int)MIC_FRAME_SAMPLES + (int)i) / 24000.0f) *
+                               9000.0f * expf(-(float)(f * (int)MIC_FRAME_SAMPLES + (int)i) / 200.0f));
         }
         assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
     }
-    for (int f = 0; f < 40; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
+    assert(mt.status.trigger_count == 0u);
 
-    // 3. Plosive speech burst (frame 0 peak ~4200, crest >= 2.8) + 150 ms vowel (~2400) -> 0 triggers in SINGLE & DOUBLE!
-    for (int mode_i = 0; mode_i < 2; ++mode_i) {
-        mic_trigger_init(&mt, (mode_i == 0) ? MIC_TRIG_SINGLE : MIC_TRIG_DOUBLE);
-        for (int f = 0; f < 30; ++f) {
-            FILL_AMBIENT();
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        uint32_t p_idx = 0u;
-        for (int f = 0; f < 16; ++f) {
-            for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) {
-                float t = (float)p_idx / 24000.0f;
-                float vowel = (0.60f * sinf(2.0f * 3.14159265f * 220.0f * t) +
-                               0.40f * sinf(2.0f * 3.14159265f * 440.0f * t)) * 2400.0f;
-                if (f == 0 && i >= 120u && i < 144u) {
-                    float spike = sinf(2.0f * 3.14159265f * 600.0f * t) * 4200.0f;
-                    vowel = spike;
-                }
-                if (vowel > 32767.0f) vowel = 32767.0f;
-                if (vowel < -32767.0f) vowel = -32767.0f;
-                pcm[i] = (int16_t)vowel;
-                p_idx++;
-            }
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        assert(mt.status.trigger_count == 0u);
-    }
-
-    // 4. High-frequency fricative/clatter impulse (4500 Hz burst, peak ~6000, zcr > 65) -> 0 triggers!
-    mic_trigger_init(&mt, MIC_TRIG_SINGLE);
-    for (int f = 0; f < 30; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
-    {
-        uint16_t hf_max_zcr = 0u;
-        bool hf_entered_cand = false;
-        for (uint32_t kf = 0; kf < 6u; ++kf) {
-            for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) {
-                float idx = (float)(kf * MIC_FRAME_SAMPLES + i);
-                float env = (idx < 24.0f) ? (idx / 24.0f) : expf(-(idx - 24.0f) / 150.0f);
-                float s = sinf(2.0f * 3.14159265f * 4500.0f * idx / 24000.0f) * 6000.0f * env;
-                pcm[i] = (int16_t)s;
-            }
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-            if (mt.cand_active) hf_entered_cand = true;
-            if (mt.status.last_zcr > hf_max_zcr) hf_max_zcr = mt.status.last_zcr;
-        }
-        assert(mt.status.trigger_count == 0u);
-        assert(hf_entered_cand && hf_max_zcr > 65u);
-    }
-
-    // 5. Speaker active + 150 ms echo tail with huge spike -> 0 triggers (echo blanking)!
-    for (int f = 0; f < 5; ++f) {
-        for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) pcm[i] = (i & 1) ? 20000 : -20000;
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, true) == MIC_EV_NONE);
-        assert(mt.status.blanked);
-    }
-    for (int f = 0; f < 14; ++f) {
-        mic_event_t ev = MIC_EV_NONE;
-        if (f == 4) {
-            SEND_KNOCK(mt, false, ev);
-            assert(ev == MIC_EV_NONE);
-        } else {
-            FILL_AMBIENT();
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-    }
-    for (int f = 0; f < 25; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
-
-    // 6. Sharp single table knock -> triggers in SINGLE mode.
-    {
-        mic_event_t ev = MIC_EV_NONE;
-        SEND_KNOCK(mt, false, ev);
-        if (ev != MIC_EV_TRIGGER) {
-            fprintf(stderr, "Single knock missed: mav=%d peak=%d crest=%u.%u zcr=%u tail=%u%%\n",
-                    mt.status.last_mav, mt.status.last_peak,
-                    mt.status.last_crest_x10 / 10u, mt.status.last_crest_x10 % 10u,
-                    mt.status.last_zcr, mt.status.last_tail_pct);
-        }
-        assert(ev == MIC_EV_TRIGGER && mt.status.trigger_count == 1u);
-    }
-
-    // 6b. Frame-0-aligned 15 ms ringdown knock (tau=360, crest ~1.9) -> triggers (frame-phase invariant!).
-    mic_trigger_init(&mt, MIC_TRIG_SINGLE);
-    for (int f = 0; f < 30; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
-    {
-        mic_event_t ev = MIC_EV_NONE;
-        memset(&ev_status, 0, sizeof(ev_status));
-        SEND_KNOCK_EX(mt, false, 9000.0f, 0u, 360.0f, 320.0f, 6u, ev);
-        assert(ev == MIC_EV_TRIGGER && ev_status.last_crest_x10 < 28u && ev_status.last_tail_pct <= 50u);
-    }
-
-    // 7. Hard-clipped desk slam (peak=32767, flat crest < 2.8) -> triggers cleanly!
-    mic_trigger_init(&mt, MIC_TRIG_SINGLE);
-    for (int f = 0; f < 30; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
-    {
-        mic_event_t ev = MIC_EV_NONE;
-        memset(&ev_status, 0, sizeof(ev_status));
-        SEND_KNOCK_EX(mt, false, 65000.0f, 0u, 200.0f, 320.0f, 6u, ev);
-        if (ev != MIC_EV_TRIGGER) {
-            fprintf(stderr, "Clipped slam missed: mav=%d peak=%d crest=%u.%u zcr=%u tail=%u%%\n",
-                    mt.status.last_mav, mt.status.last_peak,
-                    mt.status.last_crest_x10 / 10u, mt.status.last_crest_x10 % 10u,
-                    mt.status.last_zcr, mt.status.last_tail_pct);
-        }
-        assert(ev == MIC_EV_TRIGGER && ev_status.last_peak == 32767 && ev_status.last_crest_x10 < 28u);
-    }
-
-    // 8. DOUBLE mode: brisk ~130 ms double-knock with frame-straddled 1st knock & softer 2nd knock (~2800).
+    // mic_trigger_set_mode clears any pending second-knock state; reset keeps mode and zeroes count.
     mic_trigger_init(&mt, MIC_TRIG_DOUBLE);
     for (int f = 0; f < 30; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
+        memset(pcm, 0, sizeof(pcm));
+        (void)mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false);
     }
-    {
-        mic_event_t ev1 = MIC_EV_NONE;
-        SEND_KNOCK_EX(mt, false, 9000.0f, 180u, 180.0f, 320.0f, 6u, ev1);
-        if (ev1 != MIC_EV_FIRST_KNOCK) {
-            fprintf(stderr, "Brisk 1st knock missed: mav=%d peak=%d crest=%u.%u zcr=%u tail=%u%%\n",
-                    mt.status.last_mav, mt.status.last_peak,
-                    mt.status.last_crest_x10 / 10u, mt.status.last_crest_x10 % 10u,
-                    mt.status.last_zcr, mt.status.last_tail_pct);
+    mic_event_t ev = MIC_EV_NONE;
+    for (int f = 0; f < 6; ++f) {
+        for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) {
+            int32_t idx = f * (int)MIC_FRAME_SAMPLES + (int)i;
+            float env = (idx < 24) ? ((float)idx / 24.0f) : expf(-(float)(idx - 24) / 200.0f);
+            pcm[i] = (int16_t)(sinf(2.0f * 3.14159265f * 320.0f * (float)idx / 24000.0f) * 9000.0f * env);
         }
-        assert(ev1 == MIC_EV_FIRST_KNOCK && mt.status.pending_second && mt.status.trigger_count == 0u);
-
-        // Bounce reverb inside refractory (2 frames) must NOT trigger DOUBLE.
-        for (int f = 0; f < 2; ++f) {
-            for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) pcm[i] = (i & 1) ? 8000 : -8000;
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        // Short gap (~43 ms more -> ~130 ms total onset-to-onset), then softer 2nd knock (peak ~2800).
-        for (int f = 0; f < 4; ++f) {
-            FILL_AMBIENT();
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        mic_event_t ev2 = MIC_EV_NONE;
-        SEND_KNOCK_EX(mt, false, 2800.0f, 0u, 160.0f, 320.0f, 6u, ev2);
-        if (ev2 != MIC_EV_TRIGGER) {
-            fprintf(stderr, "Brisk 2nd knock missed: mav=%d peak=%d crest=%u.%u zcr=%u tail=%u%%\n",
-                    mt.status.last_mav, mt.status.last_peak,
-                    mt.status.last_crest_x10 / 10u, mt.status.last_crest_x10 % 10u,
-                    mt.status.last_zcr, mt.status.last_tail_pct);
-        }
-        assert(ev2 == MIC_EV_TRIGGER && mt.status.trigger_count == 1u && !mt.status.pending_second);
+        mic_event_t r = mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false);
+        if (r != MIC_EV_NONE) ev = r;
     }
+    assert(ev == MIC_EV_FIRST_KNOCK && mt.status.pending_second);
+    mic_trigger_set_mode(&mt, MIC_TRIG_SINGLE);
+    assert(!mt.status.pending_second && mt.mode == MIC_TRIG_SINGLE);
+    mic_trigger_reset(&mt);
+    assert(mt.mode == MIC_TRIG_SINGLE && mt.status.trigger_count == 0u && !mt.status.pending_second);
 
-    // 9. Window-edge double-knock (2nd knock starts with only 2 frames left in double_window_frames).
-    mic_trigger_init(&mt, MIC_TRIG_DOUBLE);
-    for (int f = 0; f < 30; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
-    {
-        mic_event_t ev1 = MIC_EV_NONE;
-        SEND_KNOCK(mt, false, ev1);
-        assert(ev1 == MIC_EV_FIRST_KNOCK && mt.double_window_frames > 2u &&
-               mt.double_window_frames <= MIC_DOUBLE_WINDOW_FRAMES);
-        // Advance until exactly 2 frames remain in double_window_frames.
-        while (mt.double_window_frames > 2u) {
-            FILL_AMBIENT();
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        assert(mt.double_window_frames == 2u);
-        mic_event_t ev2 = MIC_EV_NONE;
-        SEND_KNOCK(mt, false, ev2);
-        assert(ev2 == MIC_EV_TRIGGER && mt.status.trigger_count == 1u && !mt.status.pending_second);
-    }
+    printf("[PASS] mic trigger API boundaries (NULL/0, OFF suppression, set_mode & reset)\n");
+}
 
-    // 10. Consecutive double-knock after speaker echo blanking drains (~128 ms) fires cleanly.
-    mic_trigger_init(&mt, MIC_TRIG_DOUBLE);
-    for (int f = 0; f < 30; ++f) {
-        FILL_AMBIENT();
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
-    {
-        mic_event_t ev1 = MIC_EV_NONE;
-        SEND_KNOCK(mt, false, ev1);
-        assert(ev1 == MIC_EV_FIRST_KNOCK);
-        for (int f = 0; f < 10; ++f) {
-            FILL_AMBIENT();
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        mic_event_t ev2 = MIC_EV_NONE;
-        SEND_KNOCK(mt, false, ev2);
-        assert(ev2 == MIC_EV_TRIGGER && mt.status.trigger_count == 1u);
+static void feed_btn_ms(hub_t *hub, btn_decoder_t *dec, int mv, uint32_t t_ms) {
+    btn_event_t ev[4];
+    int n = btn_decoder_step(dec, mv, (int64_t)t_ms * 1000LL, ev, 4);
+    for (int i = 0; i < n; ++i) hub_handle_button(hub, &ev[i], t_ms);
+    (void)hub_tick(hub, t_ms);
+}
 
-        // Simulate short speaker playback then drain 12-frame (~128 ms) blanking tail + 2 ambient frames.
-        for (int f = 0; f < 4; ++f) {
-            for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) pcm[i] = (i & 1) ? 18000 : -18000;
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, true) == MIC_EV_NONE);
-            assert(mt.status.blanked);
-        }
-        for (int f = 0; f < (int)MIC_BLANK_TAIL_FRAMES + 2; ++f) {
-            FILL_AMBIENT();
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        assert(!mt.status.blanked);
+static void test_btn_decoder_short_tap_not_canceled(void) {
+    // 1. Monopoly: 220 ms OK tap (release confirms at 340 ms = 300 ms post PRESS_DOWN) must NOT cancel spin.
+    hub_t hub;
+    btn_decoder_t dec;
+    hub_init(&hub, HUB_APPLET_MONOPOLY, HUB_DEFAULT_VOL_IDX, 0, 1, 2, 3, 4);
+    btn_decoder_init(&dec);
+    for (uint32_t t = 0; t <= 100; t += 10) feed_btn_ms(&hub, &dec, 600, t);
+    for (uint32_t t = 110; t <= 300; t += 10) feed_btn_ms(&hub, &dec, 3300, t);
+    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == HUB_APPLET_MONOPOLY);
 
-        // Second double-knock immediately after blanking clears must trigger cleanly (no stalling).
-        mic_event_t ev3 = MIC_EV_NONE;
-        SEND_KNOCK(mt, false, ev3);
-        assert(ev3 == MIC_EV_FIRST_KNOCK && mt.status.pending_second);
-        for (int f = 0; f < 10; ++f) {
-            FILL_AMBIENT();
-            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-        }
-        mic_event_t ev4 = MIC_EV_NONE;
-        SEND_KNOCK(mt, false, ev4);
-        assert(ev4 == MIC_EV_TRIGGER && mt.status.trigger_count == 2u && !mt.status.pending_second);
-    }
+    for (uint32_t t = 400; t <= 620; t += 10) feed_btn_ms(&hub, &dec, 600, t);   // 220 ms press
+    for (uint32_t t = 630; t <= 800; t += 10) feed_btn_ms(&hub, &dec, 3300, t);  // release confirmed @ 740
+    assert(!hub.host_iface.exit_holding);
+    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
+    for (uint32_t t = 810; t <= 1000; t += 10) (void)hub_tick(&hub, t);
+    assert(hub.session_rolls == 1u);
 
-    #undef FILL_AMBIENT
-    #undef SEND_KNOCK_EX
-    #undef SEND_KNOCK
-    printf("[PASS] mic knock DSP (ambient, speech/plosive/HF reject, echo blanking, clip slam, single, brisk/edge/consecutive double)\n");
+    // 2. Order Draw: 220 ms OK tap in READY must flip (not dropped by exit_holding); 650 ms hold aborts start.
+    hub_init(&hub, HUB_APPLET_ORDER, HUB_DEFAULT_VOL_IDX, 0, 5, 6, 7, 8);
+    btn_decoder_init(&dec);
+    for (uint32_t t = 0; t <= 100; t += 10) feed_btn_ms(&hub, &dec, 600, t);
+    for (uint32_t t = 110; t <= 300; t += 10) feed_btn_ms(&hub, &dec, 3300, t);
+    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == HUB_APPLET_ORDER);
+    assert(hub.app_ctx.order.state == ORDER_STATE_SETUP);
+
+    // 650 ms hold (> HUB_EXIT_SHOW_MS=500) in SETUP raises exit_holding and must NOT start round.
+    for (uint32_t t = 400; t <= 1050; t += 10) feed_btn_ms(&hub, &dec, 600, t);
+    assert(hub.host_iface.exit_holding);
+    for (uint32_t t = 1060; t <= 1250; t += 10) feed_btn_ms(&hub, &dec, 3300, t);
+    assert(hub.app_ctx.order.state == ORDER_STATE_SETUP && !hub.host_iface.exit_holding);
+
+    // 220 ms tap starts round cleanly, then after start guard another 220 ms tap flips cleanly.
+    for (uint32_t t = 1300; t <= 1520; t += 10) feed_btn_ms(&hub, &dec, 600, t);
+    for (uint32_t t = 1530; t <= 1700; t += 10) feed_btn_ms(&hub, &dec, 3300, t);
+    assert(hub.app_ctx.order.state == ORDER_STATE_READY);
+
+    for (uint32_t t = 2100; t <= 2320; t += 10) feed_btn_ms(&hub, &dec, 600, t);
+    for (uint32_t t = 2330; t <= 2500; t += 10) feed_btn_ms(&hub, &dec, 3300, t);
+    assert(hub.app_ctx.order.state == ORDER_STATE_FLIPPING);
+    assert(!hub.host_iface.exit_holding);
+
+    printf("[PASS] btn_decoder + Hub timing (220ms short tap preserved, 650ms hold aborts start)\n");
 }
 
 static void test_order_draw_cartridge(void) {
@@ -981,12 +774,6 @@ static void test_order_draw_cartridge(void) {
     hub_handle_button(&hub, &mic_ev, 650);
     assert(oc->state == ORDER_STATE_SETUP);
 
-    // Aborted exit-hold must NOT start round.
-    hub.host_iface.exit_holding = true;
-    hub_handle_button(&hub, &ok_clk, 700);
-    assert(oc->state == ORDER_STATE_SETUP);
-    hub.host_iface.exit_holding = false;
-
     // Start round -> READY (card back). Saves order_players_pref = 3.
     hub_handle_button(&hub, &ok_clk, 800);
     assert(oc->state == ORDER_STATE_READY && oc->drawn_count == 0u && hub.order_players_pref == 3u);
@@ -1023,12 +810,9 @@ static void test_order_draw_cartridge(void) {
             // Early double-tap (<600 ms step guard) MUST be ignored!
             hub_handle_button(&hub, &ok_clk, rev_t + 300u);
             assert(oc->state == ORDER_STATE_REVEALED && oc->drawn_count == (uint8_t)(p + 1u));
-            // Mic, UP/DOWN short-press & aborted exit-hold ignored while revealed.
+            // Mic & UP/DOWN short-press ignored while revealed.
             hub_handle_button(&hub, &mic_ev, rev_t + 350u);
             hub_handle_button(&hub, &dn_down, rev_t + 360u);
-            hub.host_iface.exit_holding = true;
-            hub_handle_button(&hub, &ok_clk, rev_t + ORDER_STEP_GUARD_MS + 10u);
-            hub.host_iface.exit_holding = false;
             assert(oc->state == ORDER_STATE_REVEALED && oc->drawn_count == (uint8_t)(p + 1u));
             t = rev_t + ORDER_STEP_GUARD_MS + 20u;
         } else {
@@ -1059,8 +843,9 @@ int main(void) {
     test_batt_log_ring_and_summary();
     test_weight_distribution_and_physics();
     test_adc_button_decoder();
+    test_btn_decoder_short_tap_not_canceled();
     test_synth_audio();
-    test_mic_trigger_dsp();
+    test_mic_trigger_api_boundaries();
     test_order_draw_cartridge();
     test_zh_glyphs_and_bezel_mask();
     printf("ALL HUB HOST TESTS PASSED!\n");

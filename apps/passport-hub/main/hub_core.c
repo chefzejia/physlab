@@ -41,6 +41,7 @@ static void host_adjust_volume(void *user, int delta_steps) {
     hub->vol_osd_until_ms = 0u; // Stamped in hub_handle_button / hub_tick
     hub->ui_dirty = true;
     hub->prefs_dirty = true;
+    hub->prefs_dirty_ms = 0u;
     float sfx_param = (next == 0 || next == prev)
                       ? -1.0f
                       : ((float)next / (float)(HUB_VOLUME_STEPS - 1u));
@@ -53,6 +54,7 @@ static void host_save_monopoly_mode(void *user, uint8_t mode_idx) {
         hub->monopoly_mode_pref = mode_idx;
         hub->host_iface.monopoly_mode_pref = mode_idx;
         hub->prefs_dirty = true;
+        hub->prefs_dirty_ms = 0u;
     }
 }
 
@@ -62,6 +64,7 @@ static void host_save_mic_mode(void *user, uint8_t mode) {
         hub->mic_mode_pref = mode;
         hub->host_iface.mic_mode_pref = mode;
         hub->prefs_dirty = true;
+        hub->prefs_dirty_ms = 0u;
     }
 }
 
@@ -71,6 +74,7 @@ static void host_save_order_players(void *user, uint8_t count) {
         hub->order_players_pref = count;
         hub->host_iface.order_players_pref = count;
         hub->prefs_dirty = true;
+        hub->prefs_dirty_ms = 0u;
     }
 }
 
@@ -203,10 +207,8 @@ void hub_handle_button(hub_t *hub, const btn_event_t *ev, uint32_t now_ms) {
         if (app->on_button) {
             app->on_button(&hub->app_ctx, &hub->host_iface, ev, now_ms);
         }
-        if (hub->host_iface.prefs_dirty) {
-            hub->prefs_dirty = true;
+        if (hub->prefs_dirty && hub->prefs_dirty_ms == 0u) {
             hub->prefs_dirty_ms = now_ms;
-            hub->host_iface.prefs_dirty = false;
         }
         return;
     }
@@ -281,12 +283,9 @@ void hub_handle_button(hub_t *hub, const btn_event_t *ev, uint32_t now_ms) {
     }
     if (hub->vol_osd_active && (!was_osd || hub->vol_osd_until_ms == 0u)) {
         hub->vol_osd_until_ms = now_ms + HUB_VOL_OSD_MS;
-        hub->prefs_dirty_ms = now_ms;
     }
-    if (hub->host_iface.prefs_dirty) {
-        hub->prefs_dirty = true;
+    if (hub->prefs_dirty && hub->prefs_dirty_ms == 0u) {
         hub->prefs_dirty_ms = now_ms;
-        hub->host_iface.prefs_dirty = false;
     }
 }
 

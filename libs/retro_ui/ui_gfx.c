@@ -151,12 +151,6 @@ rgb_t ui_blend_rgb(rgb_t dst, rgb_t src, uint8_t alpha) {
     return out;
 }
 
-rgb_t ui_lerp_rgb(rgb_t a, rgb_t b, float t) {
-    if (t <= 0.0f) return a;
-    if (t >= 1.0f) return b;
-    return ui_blend_rgb(a, b, (uint8_t)(t * 255.0f + 0.5f));
-}
-
 void ui_put_px(rgb_t *row, int x, rgb_t c, uint8_t alpha) {
     if (x < 0 || x >= UI_SCREEN_W || alpha == 0u) return;
     if (alpha == 255u) row[x] = c;

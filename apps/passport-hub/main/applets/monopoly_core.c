@@ -1,5 +1,4 @@
 #include "monopoly_core.h"
-#include "hub_core.h"
 
 #include <string.h>
 
@@ -83,21 +82,6 @@ const char *spinner_mode_range_label(spinner_mode_t mode) {
         case SPINNER_MODE_STD_1_12:    return "1-12";
         case SPINNER_MODE_CLASSIC_1_6: return "1-6";
         default:                       return "0-12";
-    }
-}
-
-const char *spinner_mode_subtitle_zh(spinner_mode_t mode) {
-    (void)mode;
-    return "摇号中";
-}
-
-const char *spinner_tier_badge_zh(spinner_tier_t tier) {
-    switch (tier) {
-        case SPINNER_TIER_HALT:    return "原地不动";
-        case SPINNER_TIER_JACKPOT: return "最大";
-        case SPINNER_TIER_HIGH:
-        case SPINNER_TIER_NORMAL:
-        default:                   return "前进";
     }
 }
 

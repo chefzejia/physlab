@@ -184,22 +184,29 @@ static int run_neg_suite(int *out_cases, int *out_fp) {
         cases++;
         mic_trigger_init(&mt, MIC_TRIG_SINGLE);
         warmup(&mt, 50, 30);
+        bool case_fp = false;
         for (int f = 0; f < 6; ++f) {
-            for (uint32_t s = 0; s < MIC_FRAME_SAMPLES; ++s) pcm[s] = (s & 1) ? 22000 : -22000;
-            if (mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, true) == MIC_EV_TRIGGER) fp++;
+            for (uint32_t s = 0; s < MIC_FRAME_SAMPLES; ++s) {
+                float t = (float)(f * (int)MIC_FRAME_SAMPLES + (int)s) / SAMPLE_RATE_HZ;
+                pcm[s] = (int16_t)(sinf(2.0f * 3.14159265f * 1046.5f * t) * 22000.0f);
+            }
+            if (mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, true) == MIC_EV_TRIGGER) case_fp = true;
         }
         int delay_f = i % 5; // 0..4 frames into 12-frame blanking tail
         for (int f = 0; f < delay_f; ++f) {
             fill_ambient(pcm, 50);
-            if (mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_TRIGGER) fp++;
+            if (mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_TRIGGER) case_fp = true;
         }
         if (feed_impulse(&mt, 26000.0f, 32u, 10.0f, 320.0f, 50, 6, false, NULL, NULL)) {
+            case_fp = true;
+        }
+        if (case_fp) {
             fprintf(stderr, "  [NEG FAIL] echo blast i=%d delay_f=%d\n", i, delay_f);
             fp++;
         }
     }
 
-    // 6. 16 single-knock + 50 ms table bounce trials in DOUBLE mode
+    // 6. 16 single-knock + realistic 320 Hz table bounce trials in DOUBLE mode
     for (int i = 0; i < 16; ++i) {
         cases++;
         mic_trigger_init(&mt, MIC_TRIG_DOUBLE);
@@ -207,18 +214,11 @@ static int run_neg_suite(int *out_cases, int *out_fp) {
         uint32_t off = (uint32_t)((i % 8) * 32);
         mic_event_t ev1 = MIC_EV_NONE;
         (void)feed_impulse(&mt, 9000.0f, off, 10.0f, 320.0f, 50, 6, false, &ev1, NULL);
-        // Simulate sharp bounce inside eval+refractory (~50 ms after knock onset)
-        int bounce_hit = 0;
-        for (int f = 0; f < 2; ++f) {
-            for (uint32_t s = 0; s < MIC_FRAME_SAMPLES; ++s) pcm[s] = (s & 1) ? 6000 : -6000;
-            if (mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_TRIGGER) bounce_hit++;
-        }
-        for (int f = 0; f < 4; ++f) {
-            fill_ambient(pcm, 50);
-            if (mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_TRIGGER) bounce_hit++;
-        }
+        // Realistic 320 Hz damped bounce inside MIC_REFRACTORY_FRAMES (no Nyquist square).
+        mic_event_t bounce_ev = MIC_EV_NONE;
+        bool bounce_hit = feed_impulse(&mt, 5500.0f, 0u, 6.0f, 320.0f, 50, 6, false, &bounce_ev, NULL);
         if (bounce_hit || mt.status.trigger_count > 0u) {
-            fprintf(stderr, "  [NEG FAIL] double bounce i=%d off=%u hits=%d\n", i, off, bounce_hit);
+            fprintf(stderr, "  [NEG FAIL] double bounce i=%d off=%u ev=%d\n", i, off, (int)bounce_ev);
             fp++;
         }
     }
@@ -364,9 +364,12 @@ static int run_consec_post_echo_suite(int *out_cases, int *out_tp, float *out_p9
             continue;
         }
 
-        // 600 ms speaker playback + 128 ms blanking drain + ~30 ms quiet gap
+        // 600 ms speaker playback (1046.5 Hz tone) + 128 ms blanking drain + ~30 ms quiet gap
         for (int f = 0; f < 56; ++f) {
-            for (uint32_t s = 0; s < MIC_FRAME_SAMPLES; ++s) pcm[s] = (s & 1) ? 18000 : -18000;
+            for (uint32_t s = 0; s < MIC_FRAME_SAMPLES; ++s) {
+                float t = (float)(f * (int)MIC_FRAME_SAMPLES + (int)s) / SAMPLE_RATE_HZ;
+                pcm[s] = (int16_t)(sinf(2.0f * 3.14159265f * 1046.5f * t) * 18000.0f);
+            }
             (void)mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, true);
         }
         for (int f = 0; f < (int)MIC_BLANK_TAIL_FRAMES + 3; ++f) {
@@ -416,11 +419,11 @@ int main(void) {
     printf("=== physlab Acoustic Black-Box Eval ===\n");
     printf("[NEG] False-positive reject : %2d/%2d ok | FP=%d | FPR=%.2f%% (gate 0.00%%)\n",
            neg_n - neg_fp, neg_n, neg_fp, 100.0f * (float)neg_fp / (float)neg_n);
-    printf("[POS] Single multi-phase    : %2d/%2d ok | Recall=%.1f%% | P99=%.1fms (gate <=%.0fms)\n",
+    printf("[POS] Single multi-phase    : %2d/%2d ok | Recall=%.1f%% | Max/P99=%.1fms (gate <=%.0fms)\n",
            p1_tp, p1_n, 100.0f * (float)p1_tp / (float)p1_n, p1_p99, MAX_LAT_MS);
-    printf("[POS] Double rhythm/soft2nd : %2d/%2d ok | Recall=%.1f%% | P99=%.1fms (gate <=%.0fms)\n",
+    printf("[POS] Double rhythm/soft2nd : %2d/%2d ok | Recall=%.1f%% | Max/P99=%.1fms (gate <=%.0fms)\n",
            p2_tp, p2_n, 100.0f * (float)p2_tp / (float)p2_n, p2_p99, MAX_LAT_MS);
-    printf("[POS] Consec post-echo 2x   : %2d/%2d ok | Recall=%.1f%% | P99=%.1fms (gate <=%.0fms)\n",
+    printf("[POS] Consec post-echo 2x   : %2d/%2d ok | Recall=%.1f%% | Max/P99=%.1fms (gate <=%.0fms)\n",
            p3_tp, p3_n, 100.0f * (float)p3_tp / (float)p3_n, p3_p99, MAX_LAT_MS);
     printf("TOTAL: %d/%d (%s)\n", total_ok, total_n, fail ? "FAIL" : "PASS");
     return fail;

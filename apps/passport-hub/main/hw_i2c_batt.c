@@ -135,11 +135,13 @@ static int cw_update_profile(void) {
     return cw_enter_active();
 }
 
+static int cw_read_mv(void);
+
 static int cw_wait_soc_ready(void) {
     for (int retry = 0; retry < 30; ++retry) {
         uint8_t soc = 0;
         vTaskDelay(pdMS_TO_TICKS(100));
-        int mv = hw_battery_read_mv();
+        int mv = cw_read_mv();
         if (cw_read(CW_REG_SOC_H, &soc, 1) == ESP_OK && soc <= 100u &&
             mv >= CW_MV_MIN_PLAUSIBLE && (soc > 0u || mv < 3400)) {
             return 0;
@@ -215,7 +217,7 @@ esp_err_t hw_battery_init(void) {
     return ESP_OK;
 }
 
-int hw_battery_read_mv(void) {
+static int cw_read_mv(void) {
     if (!s_cw_dev) return -1;
     uint8_t vbuf[2] = {0};
     if (cw_read(CW_REG_VCELL_H, vbuf, 2) != ESP_OK) return -1;
@@ -224,12 +226,18 @@ int hw_battery_read_mv(void) {
     return (mv >= CW_MV_MIN_PLAUSIBLE && mv <= CW_MV_MAX_PLAUSIBLE) ? mv : -1;
 }
 
-int hw_battery_read_soc(void) {
-    if (!s_cw_dev) return -1;
-    if (hw_battery_read_mv() < 0) return -1;
+esp_err_t hw_battery_read(int *out_mv, int *out_soc) {
+    if (out_mv) *out_mv = -1;
+    if (out_soc) *out_soc = -1;
+    if (!s_cw_dev) return ESP_ERR_INVALID_STATE;
+    int mv = cw_read_mv();
+    if (mv < 0) return ESP_ERR_INVALID_RESPONSE;
     uint8_t soc[2] = {0};
-    if (cw_read(CW_REG_SOC_H, soc, 2) != ESP_OK) return -1;
-    if (soc[0] > 100u) return -1;
+    if (cw_read(CW_REG_SOC_H, soc, 2) != ESP_OK) return ESP_FAIL;
+    if (soc[0] > 100u) return ESP_ERR_INVALID_RESPONSE;
     uint32_t rounded = ((((uint32_t)soc[0] << 8) | soc[1]) + 128u) >> 8;
-    return (rounded > 100u) ? 100 : (int)rounded;
+    int pct = (rounded > 100u) ? 100 : (int)rounded;
+    if (out_mv) *out_mv = mv;
+    if (out_soc) *out_soc = pct;
+    return ESP_OK;
 }

@@ -23,7 +23,6 @@ static const char *TAG = "passport_hub";
 #define NVS_KEY_MIC_MODE  "mic_mode"
 #define NVS_KEY_ORDER_N   "order_n"
 #define NVS_KEY_VOL_IDX   "vol_idx"
-#define NVS_KEY_BOOTS     "boots"
 #define NVS_KEY_BATT_LOG  "batt_log"
 
 #define FRAME_ANIM_MS     16u     // ~60 FPS for reel / exit progress bar
@@ -33,49 +32,52 @@ static const char *TAG = "passport_hub";
 #define NVS_SAVE_DELAY_MS 1500u
 
 static batt_log_t s_batt_log;
+static int s_last_audio_vol = -1;
 
 static uint32_t now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000LL);
 }
 
 static void load_prefs(uint8_t *applet_idx, uint8_t *mode_idx, uint8_t *mic_mode,
-                       uint8_t *order_n, uint8_t *vol_idx, uint32_t *boot_count) {
+                       uint8_t *order_n, uint8_t *vol_idx) {
     *applet_idx = 0u;
     *mode_idx = SPINNER_MODE_CYBER_0_12;
     *mic_mode = MIC_TRIG_SINGLE;
     *order_n = ORDER_DEFAULT_PLAYERS;
     *vol_idx = HUB_DEFAULT_VOL_IDX;
-    *boot_count = 0u;
 
     nvs_handle_t h;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
 
     uint8_t a = 0, m = 0, mm = 0, on = 0, v = 0;
-    uint32_t b = 0;
     if (nvs_get_u8(h, NVS_KEY_APPLET, &a) == ESP_OK && a < HUB_APPLET_COUNT) *applet_idx = a;
     if (nvs_get_u8(h, NVS_KEY_MODE, &m) == ESP_OK && m < SPINNER_MODE_COUNT) *mode_idx = m;
     if (nvs_get_u8(h, NVS_KEY_MIC_MODE, &mm) == ESP_OK && mm < MIC_TRIG_COUNT) *mic_mode = mm;
     if (nvs_get_u8(h, NVS_KEY_ORDER_N, &on) == ESP_OK &&
         on >= ORDER_MIN_PLAYERS && on <= ORDER_MAX_PLAYERS) *order_n = on;
     if (nvs_get_u8(h, NVS_KEY_VOL_IDX, &v) == ESP_OK && v < HUB_VOLUME_STEPS) *vol_idx = v;
-    if (nvs_get_u32(h, NVS_KEY_BOOTS, &b) == ESP_OK) *boot_count = b;
-
-    (void)nvs_set_u32(h, NVS_KEY_BOOTS, *boot_count + 1u);
-    (void)nvs_commit(h);
     nvs_close(h);
 }
 
-static void save_prefs(uint8_t applet_idx, uint8_t mode_idx, uint8_t mic_mode,
-                       uint8_t order_n, uint8_t vol_idx) {
+static esp_err_t save_prefs(uint8_t applet_idx, uint8_t mode_idx, uint8_t mic_mode,
+                            uint8_t order_n, uint8_t vol_idx) {
     nvs_handle_t h;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
-    (void)nvs_set_u8(h, NVS_KEY_APPLET, applet_idx);
-    (void)nvs_set_u8(h, NVS_KEY_MODE, mode_idx);
-    (void)nvs_set_u8(h, NVS_KEY_MIC_MODE, mic_mode);
-    (void)nvs_set_u8(h, NVS_KEY_ORDER_N, order_n);
-    (void)nvs_set_u8(h, NVS_KEY_VOL_IDX, vol_idx);
-    (void)nvs_commit(h);
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "save_prefs open failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = nvs_set_u8(h, NVS_KEY_APPLET, applet_idx);
+    if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_MODE, mode_idx);
+    if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_MIC_MODE, mic_mode);
+    if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_ORDER_N, order_n);
+    if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_VOL_IDX, vol_idx);
+    if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "save_prefs write failed: %s", esp_err_to_name(err));
+    }
+    return err;
 }
 
 static uint32_t load_and_print_prev_batt_log(void) {
@@ -113,17 +115,29 @@ static uint32_t load_and_print_prev_batt_log(void) {
     return prev_id;
 }
 
-static void save_batt_log(const batt_log_t *log) {
+static esp_err_t save_batt_log(const batt_log_t *log) {
     nvs_handle_t h;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
-    (void)nvs_set_blob(h, NVS_KEY_BATT_LOG, log, sizeof(*log));
-    (void)nvs_commit(h);
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "save_batt_log open failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = nvs_set_blob(h, NVS_KEY_BATT_LOG, log, sizeof(*log));
+    if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "save_batt_log write failed: %s", esp_err_to_name(err));
+    }
+    return err;
 }
 
 static void audio_bridge_cb(void *user, sfx_id_t id, float speed) {
     hub_t *hub = (hub_t *)user;
-    hw_audio_set_volume(hub_volume_from_index(hub->volume_idx));
+    uint8_t vol = hub_volume_from_index(hub->volume_idx);
+    if ((int)vol != s_last_audio_vol) {
+        s_last_audio_vol = (int)vol;
+        hw_audio_set_volume(vol);
+    }
     hw_audio_trigger(id, speed);
 }
 
@@ -169,8 +183,7 @@ void app_main(void) {
     uint8_t saved_applet = 0u, saved_mode = 0u, saved_mic_mode = MIC_TRIG_SINGLE;
     uint8_t saved_order_n = ORDER_DEFAULT_PLAYERS;
     uint8_t saved_vol_idx = HUB_DEFAULT_VOL_IDX;
-    uint32_t boot_count = 0u;
-    load_prefs(&saved_applet, &saved_mode, &saved_mic_mode, &saved_order_n, &saved_vol_idx, &boot_count);
+    load_prefs(&saved_applet, &saved_mode, &saved_mic_mode, &saved_order_n, &saved_vol_idx);
     uint32_t prev_session_id = load_and_print_prev_batt_log();
     batt_log_init(&s_batt_log, prev_session_id + 1u);
 
@@ -179,7 +192,7 @@ void app_main(void) {
              hw_seed[0], hw_seed[1], hw_seed[2], hw_seed[3]);
     hub_set_mic_mode_pref(&s_hub, saved_mic_mode);
     hub_set_order_players_pref(&s_hub, saved_order_n);
-    hub_rng_mix_u64(&s_hub.rng, ((uint64_t)boot_count << 32) ^ (uint64_t)esp_timer_get_time());
+    hub_rng_mix_u64(&s_hub.rng, (uint64_t)esp_timer_get_time());
     hub_set_sfx_callback(&s_hub, audio_bridge_cb, &s_hub);
 
     // 3. Display init -> draw initial Hub Home -> fade backlight to 65%.
@@ -195,6 +208,8 @@ void app_main(void) {
     esp_err_t audio_err = hw_audio_init(vol_pct, btn_q);
     if (audio_err != ESP_OK) {
         ESP_LOGW(TAG, "Audio init degraded: %s", esp_err_to_name(audio_err));
+    } else {
+        s_last_audio_vol = (int)vol_pct;
     }
 
     hub_telemetry_t tel = {
@@ -208,8 +223,11 @@ void app_main(void) {
         .mic_pending_2nd = false,
     };
     if (hw_battery_init() == ESP_OK) {
-        tel.battery_mv = (int16_t)hw_battery_read_mv();
-        tel.battery_pct = (int8_t)hw_battery_read_soc();
+        int mv = -1, pct = -1;
+        if (hw_battery_read(&mv, &pct) == ESP_OK) {
+            tel.battery_mv = (int16_t)mv;
+            tel.battery_pct = (int8_t)pct;
+        }
     }
 
     ESP_ERROR_CHECK(hw_button_init(btn_q));
@@ -267,7 +285,7 @@ void app_main(void) {
         if (s_hub.power_state == HUB_PWR_SLEEP) {
             next_anim_frame_ms = 0u;
             int32_t to_log = (int32_t)(last_batt_log_ms + BATT_LOG_INTERVAL_MS - t);
-            wait_ticks = clamp_wait_ms(to_log, pdMS_TO_TICKS(10000));
+            wait_ticks = clamp_wait_ms(to_log, pdMS_TO_TICKS(BATT_LOG_INTERVAL_MS));
         } else if ((s_hub.exit_hold_progress > 0.0f) || (anim_active && !in_diag)) {
             if (next_anim_frame_ms == 0u) {
                 wait_ticks = 0;
@@ -371,10 +389,13 @@ void app_main(void) {
         }
 
         // Periodic CW2017 refresh & 5-minute NVS discharge ring logging.
-        if (t - last_batt_ms >= BATT_REFRESH_MS) {
+        if ((s_hub.power_state != HUB_PWR_SLEEP && (t - last_batt_ms >= BATT_REFRESH_MS)) ||
+            (!batt_log_started || (t - last_batt_log_ms >= BATT_LOG_INTERVAL_MS))) {
             last_batt_ms = t;
-            int16_t mv = (int16_t)hw_battery_read_mv();
-            int8_t pct = (int8_t)hw_battery_read_soc();
+            int mv_i = -1, pct_i = -1;
+            (void)hw_battery_read(&mv_i, &pct_i);
+            int16_t mv = (int16_t)mv_i;
+            int8_t pct = (int8_t)pct_i;
             if (mv != tel.battery_mv || pct != tel.battery_pct) {
                 tel.battery_mv = mv;
                 tel.battery_pct = pct;
@@ -387,7 +408,7 @@ void app_main(void) {
                 uint16_t up_min = (uint16_t)((t - boot_t) / 60000u);
                 batt_log_record(&s_batt_log, up_min, pct, mv,
                                 s_hub.power_state, s_hub.session_rolls);
-                save_batt_log(&s_batt_log);
+                (void)save_batt_log(&s_batt_log);
                 ESP_LOGI(TAG, "Batt log: t=%umin soc=%d%% mv=%d pwr=%u rolls=%u",
                          (unsigned)up_min, (int)pct, (int)mv,
                          (unsigned)s_hub.power_state, (unsigned)s_hub.session_rolls);
@@ -429,10 +450,14 @@ void app_main(void) {
         }
 
         if (s_hub.prefs_dirty && !anim_active && !s_hub.ok_held &&
-            (t - s_hub.prefs_dirty_ms >= NVS_SAVE_DELAY_MS)) {
-            save_prefs(s_hub.active_idx, s_hub.monopoly_mode_pref,
-                       s_hub.mic_mode_pref, s_hub.order_players_pref, s_hub.volume_idx);
-            s_hub.prefs_dirty = false;
+            (int32_t)(t - s_hub.prefs_dirty_ms) >= (int32_t)NVS_SAVE_DELAY_MS) {
+            if (save_prefs(s_hub.active_idx, s_hub.monopoly_mode_pref,
+                           s_hub.mic_mode_pref, s_hub.order_players_pref,
+                           s_hub.volume_idx) == ESP_OK) {
+                s_hub.prefs_dirty = false;
+            } else {
+                s_hub.prefs_dirty_ms = t + 3000u; // Retry with backoff after NVS error.
+            }
         }
 
         if (need_redraw && s_hub.power_state != HUB_PWR_SLEEP) {

@@ -44,8 +44,6 @@ spinner_tier_t spinner_classify_tier(spinner_mode_t mode, uint8_t value);
 
 const char *spinner_mode_title_zh(spinner_mode_t mode);
 const char *spinner_mode_range_label(spinner_mode_t mode);
-const char *spinner_mode_subtitle_zh(spinner_mode_t mode);
-const char *spinner_tier_badge_zh(spinner_tier_t tier);
 
 typedef struct {
     uint8_t value;

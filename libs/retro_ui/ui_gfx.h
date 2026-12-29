@@ -51,7 +51,6 @@ static inline uint16_t ui_bswap16(uint16_t v) {
 
 void ui_rgb565_to_rgb888(uint16_t px, uint8_t *r, uint8_t *g, uint8_t *b);
 rgb_t ui_blend_rgb(rgb_t dst, rgb_t src, uint8_t alpha);
-rgb_t ui_lerp_rgb(rgb_t a, rgb_t b, float t);
 
 void ui_put_px(rgb_t *row, int x, rgb_t c, uint8_t alpha);
 void ui_draw_hline(rgb_t *row, int x1, int x2, rgb_t c, uint8_t alpha);

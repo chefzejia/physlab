@@ -44,6 +44,7 @@ static mic_status_t s_mic_status;
 static portMUX_TYPE s_mic_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_speaker_active;
 static volatile bool s_rx_ready;
+static volatile bool s_audio_ready;
 static volatile int s_mic_target_mode = MIC_TRIG_OFF;
 static volatile uint32_t s_cmd_q_drops;
 static volatile uint32_t s_i2s_write_errs;
@@ -125,8 +126,13 @@ static void audio_task(void *arg) {
         }
         s_speaker_active = (tx_peak > 400);
         if (esp_codec_dev_write(s_dev, s_pcm_tx, sizeof(s_pcm_tx)) != ESP_CODEC_DEV_OK) {
-            s_i2s_write_errs++;
-            ESP_LOGW(TAG, "esp_codec_dev_write err (total=%lu)", (unsigned long)s_i2s_write_errs);
+            uint32_t errs = s_i2s_write_errs + 1u;
+            s_i2s_write_errs = errs;
+            if (errs == 1u || errs == 10u || (errs % 100u) == 0u) {
+                ESP_LOGW(TAG, "esp_codec_dev_write err (total=%lu)", (unsigned long)errs);
+            }
+            // Back off so priority-5 audio_task cannot starve single-core ESP32-C3 / TWDT.
+            vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
 }
@@ -155,7 +161,7 @@ static void mic_task(void *arg) {
         if (cur_mode == MIC_TRIG_OFF) {
             cur_mode = target;
             mic_trigger_init(&s_mic_det, cur_mode);
-            flush_reads = 2u; // Discard stale DMA samples after sleep/off.
+            flush_reads = 6u; // Discard full 6-descriptor stale DMA ring after sleep/off.
         } else if (cur_mode != target) {
             cur_mode = target;
             mic_trigger_set_mode(&s_mic_det, cur_mode);
@@ -210,6 +216,7 @@ static void mic_task(void *arg) {
 esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     s_btn_q = btn_event_q;
     s_rx_ready = false;
+    s_audio_ready = false;
 
     esp_err_t err = hw_i2c_init();
     if (err != ESP_OK) return err;
@@ -227,7 +234,8 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     });
     if (!s_ctrl) {
         ESP_LOGE(TAG, "ES8311 I2C ctrl init failed");
-        return ESP_FAIL;
+        err = ESP_FAIL;
+        goto fail;
     }
 
     i2s_chan_config_t chan = {
@@ -242,7 +250,7 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     err = i2s_new_channel(&chan, &s_tx, &s_rx);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "i2s_new_channel failed: %s", esp_err_to_name(err));
-        return err;
+        goto fail;
     }
 
     i2s_std_config_t std = {
@@ -274,25 +282,25 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
         },
     };
     err = i2s_channel_init_std_mode(s_tx, &std);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) goto fail;
     err = i2s_channel_init_std_mode(s_rx, &std);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) goto fail;
 
     // Pre-enable TX then RX so esp_codec_dev_open()'s internal disable succeeds cleanly.
     err = i2s_channel_enable(s_tx);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) goto fail;
     err = i2s_channel_enable(s_rx);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) goto fail;
 
     s_data = audio_codec_new_i2s_data(&(audio_codec_i2s_cfg_t){
         .port      = BOARD_I2S_PORT,
         .tx_handle = s_tx,
         .rx_handle = s_rx,
     });
-    if (!s_data) return ESP_ERR_NO_MEM;
+    if (!s_data) { err = ESP_ERR_NO_MEM; goto fail; }
 
     s_gpio = audio_codec_new_gpio();
-    if (!s_gpio) return ESP_ERR_NO_MEM;
+    if (!s_gpio) { err = ESP_ERR_NO_MEM; goto fail; }
 
     s_codec = es8311_codec_new(&(es8311_codec_cfg_t){
         .ctrl_if     = s_ctrl,
@@ -308,7 +316,8 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     });
     if (!s_codec) {
         ESP_LOGE(TAG, "es8311_codec_new failed");
-        return ESP_FAIL;
+        err = ESP_FAIL;
+        goto fail;
     }
 
     s_dev = esp_codec_dev_new(&(esp_codec_dev_cfg_t){
@@ -316,7 +325,7 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
         .codec_if = s_codec,
         .data_if  = &s_duplex_data,
     });
-    if (!s_dev) return ESP_ERR_NO_MEM;
+    if (!s_dev) { err = ESP_ERR_NO_MEM; goto fail; }
 
     esp_codec_dev_sample_info_t fs = {
         .bits_per_sample = 16,
@@ -327,7 +336,8 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     };
     if (esp_codec_dev_open(s_dev, &fs) != ESP_CODEC_DEV_OK) {
         ESP_LOGE(TAG, "esp_codec_dev_open failed");
-        return ESP_FAIL;
+        err = ESP_FAIL;
+        goto fail;
     }
 
     // Calibrated -12 dB from upstream +30 dB voice gain to prevent tabletop knock clipping
@@ -347,7 +357,8 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     (void)esp_codec_dev_set_out_vol(s_dev, 88);
 
     BaseType_t ok = xTaskCreate(audio_task, "audio_synth", 4096, NULL, 5, NULL);
-    if (ok != pdPASS) return ESP_ERR_NO_MEM;
+    if (ok != pdPASS) { err = ESP_ERR_NO_MEM; goto fail; }
+    s_audio_ready = true;
 
     if (s_rx_ready) {
         ok = xTaskCreate(mic_task, "mic_knock", 3072, NULL, 4, NULL);
@@ -360,10 +371,19 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     ESP_LOGI(TAG, "ES8311 ready @ %u Hz mono full-duplex (mic=%s, DSP vol=%u%%)",
              SYNTH_SAMPLE_RATE_HZ, s_rx_ready ? "ON" : "OFF", (unsigned)initial_volume_pct);
     return ESP_OK;
+
+fail:
+    s_audio_ready = false;
+    s_rx_ready = false;
+    if (s_cmd_q) {
+        vQueueDelete(s_cmd_q);
+        s_cmd_q = NULL;
+    }
+    return err;
 }
 
 void hw_audio_trigger(sfx_id_t id, float speed_0_to_1) {
-    if (!s_cmd_q || id == SFX_NONE) return;
+    if (!s_audio_ready || !s_cmd_q || id == SFX_NONE) return;
     audio_cmd_t cmd = {
         .is_volume = false,
         .volume_pct = 0,
@@ -378,7 +398,7 @@ void hw_audio_trigger(sfx_id_t id, float speed_0_to_1) {
 }
 
 void hw_audio_set_volume(uint8_t volume_pct) {
-    if (!s_cmd_q) return;
+    if (!s_audio_ready || !s_cmd_q) return;
     audio_cmd_t cmd = {
         .is_volume = true,
         .volume_pct = volume_pct,

@@ -1,15 +1,32 @@
 #!/usr/bin/env bash
-# Zero-cloud local workbench for physlab.
-# Usage: ./lab {check|links|test|eval|preview [out.png]|font|build|flash [port]|capture [port] [sec] [out.log]|install-hook}
+# Local workbench for physlab.
+# Usage: ./lab {check|links|glyphs|test|eval|preview [out.png]|font|build|flash [port]|capture [port] [sec] [out.log]|install-hook}
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+CC="${CC:-clang}"
 HUB_DIR="$ROOT/apps/passport-hub"
 HUB_MAIN="$HUB_DIR/main"
 LIBS_DIR="$ROOT/libs"
 EVAL_SRC="$ROOT/evals/acoustic/eval_acoustic.c"
+TMP_CLEANUP=()
+cleanup_tmp() {
+    if [[ ${#TMP_CLEANUP[@]} -gt 0 ]]; then
+        rm -rf "${TMP_CLEANUP[@]}"
+    fi
+}
+trap cleanup_tmp EXIT
+
+ensure_idf() {
+    if command -v idf.py >/dev/null 2>&1; then
+        return 0
+    fi
+    local idf_root="${IDF_PATH:-$HOME/esp/esp-idf}"
+    # shellcheck disable=SC1090
+    source "$idf_root/export.sh" >/dev/null 2>&1
+}
 
 detect_port() {
     local arg="${1:-}"
@@ -67,12 +84,41 @@ sys.exit(bool(bad))
 '
 }
 
+cmd_glyphs() {
+    python3 -c '
+import pathlib, re, sys
+srcs = [
+    p for p in pathlib.Path("apps/passport-hub/main").rglob("*.c")
+    if p.name != "zh_font.c"
+] + list(pathlib.Path("libs/retro_ui").glob("*.c")) + list(pathlib.Path("libs/acoustic_trigger").glob("*.c"))
+used = set()
+for p in srcs:
+    txt = p.read_text(encoding="utf-8")
+    # Strip C comments so only real string literals count.
+    txt = re.sub(r"//.*", "", txt)
+    txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
+    for lit in re.findall(r"\"(?:\\.|[^\"\\])*\"", txt):
+        for ch in lit:
+            if ord(ch) > 127:
+                used.add(ch)
+zf = pathlib.Path("apps/passport-hub/main/zh_font.c").read_text(encoding="utf-8")
+gen = set(re.findall(r"/\* (.) \*/", zf))
+missing = sorted(used - gen)
+unused = sorted(gen - used)
+print(f"GLYPHS: {len(gen)} generated, {len(used)} used | missing={missing} unused={unused}")
+sys.exit(bool(missing or unused))
+'
+}
+
 cmd_test() {
+    local bin
+    bin="$(mktemp /tmp/physlab_test_hub.XXXXXX)"
+    TMP_CLEANUP+=("$bin")
     local flags=() srcs=()
     while IFS= read -r l; do flags+=("$l"); done < <(hub_common_flags)
     while IFS= read -r l; do srcs+=("$l"); done < <(hub_lib_srcs)
-    clang "${flags[@]}" "$HUB_DIR/test_host/test_hub.c" "${srcs[@]}" -lm -o /tmp/physlab_test_hub
-    /tmp/physlab_test_hub
+    "$CC" "${flags[@]}" "$HUB_DIR/test_host/test_hub.c" "${srcs[@]}" -lm -o "$bin"
+    "$bin"
 }
 
 cmd_eval() {
@@ -80,23 +126,27 @@ cmd_eval() {
         echo "[SKIP] evals/acoustic/eval_acoustic.c not present yet."
         return 0
     fi
+    local bin
+    bin="$(mktemp /tmp/physlab_eval_acoustic.XXXXXX)"
+    TMP_CLEANUP+=("$bin")
     local trig_inc="$LIBS_DIR/acoustic_trigger"
     local trig_src="$LIBS_DIR/acoustic_trigger/mic_trigger.c"
-    clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
-        -I"$trig_inc" "$EVAL_SRC" "$trig_src" -lm -o /tmp/physlab_eval_acoustic
-    /tmp/physlab_eval_acoustic
+    "$CC" -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
+        -I"$trig_inc" "$EVAL_SRC" "$trig_src" -lm -o "$bin"
+    "$bin"
 }
 
 cmd_preview() {
     local out_png="${1:-/tmp/physlab-preview/showcase_3x2.png}"
-    local work_dir
+    local work_dir bin
     work_dir="$(mktemp -d /tmp/physlab-preview.XXXXXX)"
-    trap 'rm -rf "$work_dir"' RETURN
+    bin="$(mktemp /tmp/physlab_render_preview.XXXXXX)"
+    TMP_CLEANUP+=("$work_dir" "$bin")
     local flags=() srcs=()
     while IFS= read -r l; do flags+=("$l"); done < <(hub_common_flags)
     while IFS= read -r l; do srcs+=("$l"); done < <(hub_lib_srcs)
-    clang "${flags[@]}" "$HUB_DIR/test_host/render_preview.c" "${srcs[@]}" -lm -o /tmp/physlab_render_preview
-    /tmp/physlab_render_preview "$work_dir"
+    "$CC" "${flags[@]}" "$HUB_DIR/test_host/render_preview.c" "${srcs[@]}" -lm -o "$bin"
+    "$bin" "$work_dir"
     mkdir -p "$(dirname "$out_png")"
     uv run --with pillow python3 - "$work_dir" "$out_png" <<'PY'
 import pathlib, sys
@@ -125,16 +175,14 @@ cmd_font() {
 }
 
 cmd_build() {
-    # shellcheck disable=SC1091
-    source "$HOME/esp/esp-idf/export.sh" >/dev/null 2>&1
+    ensure_idf
     (cd "$HUB_DIR" && idf.py build && idf.py size)
 }
 
 cmd_flash() {
     local port
     port="$(detect_port "${1:-}")"
-    # shellcheck disable=SC1091
-    source "$HOME/esp/esp-idf/export.sh" >/dev/null 2>&1
+    ensure_idf
     (cd "$HUB_DIR" && idf.py -p "$port" flash)
 }
 
@@ -188,6 +236,7 @@ PY
 
 cmd_check() {
     cmd_links
+    cmd_glyphs
     cmd_test
     cmd_eval
 }
@@ -208,6 +257,7 @@ shift || true
 case "$sub" in
     check)        cmd_check "$@" ;;
     links)        cmd_links "$@" ;;
+    glyphs)       cmd_glyphs "$@" ;;
     test)         cmd_test "$@" ;;
     eval)         cmd_eval "$@" ;;
     preview)      cmd_preview "$@" ;;
@@ -217,7 +267,7 @@ case "$sub" in
     capture)      cmd_capture "$@" ;;
     install-hook) cmd_install_hook "$@" ;;
     *)
-        echo "Usage: ./lab {check|links|test|eval|preview [out.png]|font|build|flash [port]|capture [port] [sec] [out.log]|install-hook}" >&2
+        echo "Usage: ./lab {check|links|glyphs|test|eval|preview [out.png]|font|build|flash [port]|capture [port] [sec] [out.log]|install-hook}" >&2
         exit 2
         ;;
 esac

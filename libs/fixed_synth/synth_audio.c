@@ -296,9 +296,9 @@ void synth_render(synth_t *syn, int16_t *out, uint32_t frames) {
             x = (x * 29491) >> 15; // * 0.90
             int32_t clipped;
             if (x > 39321) {
-                clipped = 31456;
+                clipped = 26865; // Matches cubic branch at x=39321 (continuous, zero step jump).
             } else if (x < -39321) {
-                clipped = -31456;
+                clipped = -26865;
             } else {
                 int64_t x2 = (x * x) >> 15;
                 int64_t x3 = (x2 * x) >> 15;

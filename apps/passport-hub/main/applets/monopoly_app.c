@@ -4,7 +4,6 @@
 
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define MODE_OSD_MS         1200u
@@ -434,13 +433,8 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
 }
 
 const physlab_applet_t g_applet_monopoly = {
-    .id           = "monopoly",
     .title_zh     = "大富翁",
     .subtitle_zh  = "0-12 步数滚筒",
-    .category_zh  = "",
-    .accent_r     = 217,
-    .accent_g     = 56,
-    .accent_b     = 50,
     .icon_kind    = APPLET_ICON_MONOPOLY,
     .on_enter     = monopoly_on_enter,
     .on_button    = monopoly_on_button,

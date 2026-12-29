@@ -4,7 +4,6 @@
 
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define DIAG_PULSE_MS    520u
@@ -106,6 +105,13 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
     if (ctx->pulse_active) {
         uint32_t el = rctx->anim_time_ms - ctx->pulse_start_ms;
         if (el < DIAG_PULSE_MS) pulse_t = 1.0f - (float)el / (float)DIAG_PULSE_MS;
+    }
+
+    int bar_top[8];
+    for (int b = 0; b < 8; ++b) {
+        float wave = 0.2f + 0.8f * fabsf(sinf((float)b * 0.85f + pulse_t * 14.0f)) * pulse_t;
+        int bh = 3 + (int)(wave * 9.0f);
+        bar_top[b] = 188 - bh;
     }
 
     rgb_t row[UI_SCREEN_W];
@@ -218,11 +224,8 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
                                    (pulse_t > 0.05f) ? FC_BLUE : FC_SLATE_INK, 255);
             for (int b = 0; b < 8; ++b) {
                 int bx = 132 + b * 10;
-                float wave = 0.2f + 0.8f * fabsf(sinf((float)b * 0.85f + pulse_t * 14.0f)) * pulse_t;
-                int bh = 3 + (int)(wave * 9.0f);
-                int top = 188 - bh;
                 rgb_t bc = (pulse_t > 0.05f) ? ((b & 1) ? FC_BLUE : FC_EMERALD) : FC_WARM_GREY;
-                if (y >= top && y <= 188) {
+                if (y >= bar_top[b] && y <= 188) {
                     ui_draw_hline(row, bx, bx + 6, bc, 255);
                 }
             }
@@ -309,13 +312,8 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
 }
 
 const physlab_applet_t g_applet_board_diag = {
-    .id           = "board_diag",
     .title_zh     = "硬件检测",
     .subtitle_zh  = "按键 电池 音量",
-    .category_zh  = "",
-    .accent_r     = 34,
-    .accent_g     = 158,
-    .accent_b     = 94,
     .icon_kind    = APPLET_ICON_DIAG,
     .on_enter     = diag_on_enter,
     .on_button    = diag_on_button,

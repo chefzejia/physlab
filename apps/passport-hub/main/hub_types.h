@@ -16,8 +16,9 @@ extern "C" {
 #define HUB_DEFAULT_VOL_IDX   4u // 75%
 
 // --- Hold-OK Exit Timing ---
-#define HUB_EXIT_SHOW_MS      300u
-#define HUB_EXIT_HOLD_MS      1000u
+// Aligned with DEC_LONG_PRESS_US (500 ms) so normal taps + 120 ms release debounce never cancel.
+#define HUB_EXIT_SHOW_MS      500u
+#define HUB_EXIT_HOLD_MS      1200u
 
 // --- Hardware Telemetry ---
 typedef struct {
@@ -40,7 +41,6 @@ struct hub_host {
     uint8_t monopoly_mode_pref; // Saved mode index for Monopoly cartridge
     uint8_t mic_mode_pref;      // Saved acoustic trigger mode (mic_trig_mode_t)
     uint8_t order_players_pref; // Saved player count (2..12) for Order cartridge
-    bool prefs_dirty;
     bool exit_holding; // True while holding OK past HUB_EXIT_SHOW_MS to return Home
 
     void (*play_sfx)(void *user, sfx_id_t id, float speed_0_to_1);
@@ -70,13 +70,8 @@ typedef enum {
 
 // Thin 5-callback Cartridge Contract (pure C, zero dynamic allocation).
 typedef struct {
-    const char *id;
     const char *title_zh;
     const char *subtitle_zh;
-    const char *category_zh;
-    uint8_t accent_r;
-    uint8_t accent_g;
-    uint8_t accent_b;
     applet_icon_kind_t icon_kind;
 
     void (*on_enter)(void *ctx, hub_host_t *host, uint32_t now_ms);
