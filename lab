@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Zero-cloud local workbench for physlab.
+# Usage: ./lab {check|links|test|eval|preview [out.png]|font|build|flash [port]|capture [port] [sec] [out.log]|install-hook}
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+HUB_DIR="$ROOT/apps/passport-hub"
+HUB_MAIN="$HUB_DIR/main"
+EVAL_SRC="$ROOT/evals/acoustic/eval_acoustic.c"
+
+detect_port() {
+    local arg="${1:-}"
+    if [[ -n "$arg" ]]; then
+        echo "$arg"
+        return 0
+    fi
+    local first
+    first="$(ls /dev/cu.usbmodem* 2>/dev/null | head -n 1 || true)"
+    if [[ -z "$first" ]]; then
+        echo "Error: no /dev/cu.usbmodem* port found. Pass port explicitly." >&2
+        return 1
+    fi
+    echo "$first"
+}
+
+hub_common_flags() {
+    local flags=(-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -I"$HUB_MAIN" -I"$HUB_MAIN/applets")
+    printf '%s\n' "${flags[@]}"
+}
+
+hub_lib_srcs() {
+    printf '%s\n' \
+        "$HUB_MAIN/hub_core.c" \
+        "$HUB_MAIN/hub_ui.c" \
+        "$HUB_MAIN/synth_audio.c" \
+        "$HUB_MAIN/mic_trigger.c" \
+        "$HUB_MAIN/ui_gfx.c" \
+        "$HUB_MAIN/zh_font.c" \
+        "$HUB_MAIN/applets/monopoly_core.c" \
+        "$HUB_MAIN/applets/monopoly_app.c" \
+        "$HUB_MAIN/applets/order_app.c" \
+        "$HUB_MAIN/applets/board_diag_app.c"
+}
+
+cmd_links() {
+    python3 -c '
+import pathlib, re, sys
+bad = [
+    (str(p), m)
+    for p in pathlib.Path(".").rglob("*.md")
+    if ".git" not in p.parts and "managed_components" not in p.parts and "build" not in p.parts
+    for m in re.findall(r"\[[^\]]*\]\(([^)#]+)", p.read_text(encoding="utf-8"))
+    if "://" not in m and not (p.parent / m).exists()
+]
+print("BROKEN:", bad)
+sys.exit(bool(bad))
+'
+}
+
+cmd_test() {
+    local flags=() srcs=()
+    while IFS= read -r l; do flags+=("$l"); done < <(hub_common_flags)
+    while IFS= read -r l; do srcs+=("$l"); done < <(hub_lib_srcs)
+    clang "${flags[@]}" "$HUB_DIR/test_host/test_hub.c" "${srcs[@]}" -lm -o /tmp/physlab_test_hub
+    /tmp/physlab_test_hub
+}
+
+cmd_eval() {
+    if [[ ! -f "$EVAL_SRC" ]]; then
+        echo "[SKIP] evals/acoustic/eval_acoustic.c not present yet."
+        return 0
+    fi
+    local trig_inc="$HUB_MAIN"
+    local trig_src="$HUB_MAIN/mic_trigger.c"
+    clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
+        -I"$trig_inc" "$EVAL_SRC" "$trig_src" -lm -o /tmp/physlab_eval_acoustic
+    /tmp/physlab_eval_acoustic
+}
+
+cmd_preview() {
+    local out_png="${1:-/tmp/physlab-preview/showcase_3x2.png}"
+    local work_dir
+    work_dir="$(mktemp -d /tmp/physlab-preview.XXXXXX)"
+    trap 'rm -rf "$work_dir"' RETURN
+    local flags=(-std=c11 -O2 -Wall -Wextra -Werror -I"$HUB_MAIN" -I"$HUB_MAIN/applets")
+    local srcs=()
+    while IFS= read -r l; do srcs+=("$l"); done < <(hub_lib_srcs)
+    clang "${flags[@]}" "$HUB_DIR/test_host/render_preview.c" "${srcs[@]}" -lm -o /tmp/physlab_render_preview
+    /tmp/physlab_render_preview "$work_dir"
+    mkdir -p "$(dirname "$out_png")"
+    uv run --with pillow python3 - "$work_dir" "$out_png" <<'PY'
+import pathlib, sys
+from PIL import Image
+work = pathlib.Path(sys.argv[1])
+out_png = pathlib.Path(sys.argv[2])
+ppms = sorted(work.glob("*.ppm"))
+if not ppms:
+    raise SystemExit("No PPM frames generated")
+imgs = [Image.open(p) for p in ppms[:6]]
+w, h = imgs[0].size
+cols = 3
+rows = (len(imgs) + cols - 1) // cols
+pad = 16
+sheet = Image.new("RGB", (w * cols + pad * (cols + 1), h * rows + pad * (rows + 1)), (30, 32, 40))
+for i, im in enumerate(imgs):
+    r, c = divmod(i, cols)
+    sheet.paste(im, (pad + c * (w + pad), pad + r * (h + pad)))
+sheet.save(out_png)
+print(f"Saved preview sheet ({len(imgs)} frames): {out_png}")
+PY
+}
+
+cmd_font() {
+    uv run --with pillow python3 "$HUB_DIR/tools/gen_zh_font.py"
+}
+
+cmd_build() {
+    # shellcheck disable=SC1091
+    source "$HOME/esp/esp-idf/export.sh" >/dev/null 2>&1
+    (cd "$HUB_DIR" && idf.py build && idf.py size)
+}
+
+cmd_flash() {
+    local port
+    port="$(detect_port "${1:-}")"
+    # shellcheck disable=SC1091
+    source "$HOME/esp/esp-idf/export.sh" >/dev/null 2>&1
+    (cd "$HUB_DIR" && idf.py -p "$port" flash)
+}
+
+cmd_capture() {
+    local port secs out_log py_bin
+    port="$(detect_port "${1:-}")"
+    secs="${2:-20}"
+    out_log="${3:-/tmp/physlab-serial-$(date +%Y%m%d-%H%M%S).log}"
+    py_bin="$(ls -d "$HOME/.espressif/python_env/"*/bin/python 2>/dev/null | head -n 1 || command -v python3)"
+    "$py_bin" -u - "$port" "$secs" "$out_log" <<'PY'
+import os, select, sys, termios, time, tty
+port, secs, out_log = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+os.makedirs(os.path.dirname(os.path.abspath(out_log)), exist_ok=True)
+fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+tty.setraw(fd)
+attrs = termios.tcgetattr(fd)
+attrs[4] = termios.B115200
+attrs[5] = termios.B115200
+termios.tcsetattr(fd, termios.TCSANOW, attrs)
+t0 = time.monotonic()
+buf = b""
+lines = 0
+with open(out_log, "w", encoding="utf-8") as f:
+    hdr = f"=== CAPTURE {port} {time.strftime('%Y-%m-%d %H:%M:%S')} ({secs:.0f}s, no-reset) ===\n"
+    f.write(hdr); f.flush(); print(hdr, end="", flush=True)
+    while True:
+        rem = secs - (time.monotonic() - t0)
+        if rem <= 0:
+            break
+        r, _, _ = select.select([fd], [], [], min(0.25, rem))
+        if not r:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            continue
+        if not chunk:
+            continue
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            text = line.decode("utf-8", errors="replace").rstrip("\r")
+            out = f"[{time.monotonic() - t0:5.2f}s] {text}\n"
+            f.write(out); f.flush(); print(out, end="", flush=True)
+            lines += 1
+    ftr = f"=== END ({lines} lines) -> {out_log} ===\n"
+    f.write(ftr); f.flush(); print(ftr, end="", flush=True)
+os.close(fd)
+PY
+}
+
+cmd_check() {
+    cmd_links
+    cmd_test
+    cmd_eval
+}
+
+cmd_install_hook() {
+    local hook="$ROOT/.git/hooks/pre-push"
+    cat >"$hook" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+exec "$(git rev-parse --show-toplevel)/lab" check
+SH
+    chmod +x "$hook"
+    echo "Installed pre-push hook -> $hook"
+}
+
+sub="${1:-check}"
+shift || true
+case "$sub" in
+    check)        cmd_check "$@" ;;
+    links)        cmd_links "$@" ;;
+    test)         cmd_test "$@" ;;
+    eval)         cmd_eval "$@" ;;
+    preview)      cmd_preview "$@" ;;
+    font)         cmd_font "$@" ;;
+    build)        cmd_build "$@" ;;
+    flash)        cmd_flash "$@" ;;
+    capture)      cmd_capture "$@" ;;
+    install-hook) cmd_install_hook "$@" ;;
+    *)
+        echo "Usage: ./lab {check|links|test|eval|preview [out.png]|font|build|flash [port]|capture [port] [sec] [out.log]|install-hook}" >&2
+        exit 2
+        ;;
+esac
