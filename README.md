@@ -22,7 +22,7 @@
 
 | 作品 | 目标板卡 | 工具链 | 简介 |
 | --- | --- | --- | --- |
-| [apps/passport-hub](apps/passport-hub/README.md) | FoloToy AI Passport 1 代 | ESP-IDF `v5.5.3` | Famicom/GBA 奶油卡片风单固件工具 Hub（内置「大富翁」与「硬件检测」） |
+| [apps/passport-hub](apps/passport-hub/README.md) | FoloToy AI Passport 1 代 | ESP-IDF `v5.5.3` | Famicom/GBA 奶油卡片风单固件工具 Hub（内置「大富翁」「抽顺位」与「硬件检测」） |
 
 ## 安全红线
 
