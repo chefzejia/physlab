@@ -22,6 +22,7 @@ typedef struct {
 extern const uint32_t g_zh_glyph_count;
 extern const zh_glyph_t g_zh_glyphs[];
 
+void zh_font_bind(const zh_glyph_t *glyphs, uint32_t count);
 const uint8_t *zh_font_find(uint32_t codepoint);
 const uint8_t *ascii_font_find(char ch);
 uint32_t zh_utf8_next(const char **p);

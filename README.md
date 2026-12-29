@@ -10,7 +10,8 @@
 
 - **`boards/<板卡>/`（物理载体层）**：按真实拿到手的硬件实体建档，记录引脚、总线地址、刷机/恢复方式与最小点亮自检，不耦合具体业务应用。
 - **`apps/<作品>/`（真实场景层）**：一个生活场景一个高内聚目录，自由选用最适合的工具链（ESP-IDF / ESPHome / PlatformIO / MicroPython / Go 等），并声明目标板卡。
-- **`libs/`（演进复用层）**：只有至少 2 个真实作品共用同一能力时才按需抽取，杜绝提前造空框架。
+- **`libs/`（平台原语层）**：零硬件/零 SDK 耦合的纯 C 可复用组件（`fixed_synth`、`acoustic_trigger`、`retro_ui`、`phys_core`），既可作为 ESP-IDF 组件编译，也可脱离真机在主机直跑测试与评测。
+- **`evals/`（离线黑盒评测层）**：面向真实物理世界的回放语料与硬门禁记分板（当前含 [evals/acoustic/README.md](evals/acoustic/README.md)）。
 
 ## 当前板卡
 
@@ -23,6 +24,17 @@
 | 作品 | 目标板卡 | 工具链 | 简介 |
 | --- | --- | --- | --- |
 | [apps/passport-hub](apps/passport-hub/README.md) | FoloToy AI Passport 1 代 | ESP-IDF `v5.5.3` | Famicom/GBA 奶油卡片风单固件工具 Hub（内置「大富翁」「抽顺位」与「硬件检测」） |
+
+## 本地一键工具台
+
+```bash
+./lab check      # 文档链接 + 主机 ASan/UBSan 全测 + 离线黑盒声学 Eval（零云端）
+./lab preview    # 渲染 3×2 像素级离线预览拼图
+./lab build      # ESP-IDF 编译与体积核验
+./lab flash      # 真机烧录（自动探测 /dev/cu.usbmodem*）
+./lab capture    # 无复位原始串口采录（115200，供物理信号标定）
+./lab install-hook  # 可选：安装本地 pre-push 钩子自动跑 ./lab check
+```
 
 ## 安全红线
 

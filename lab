@@ -8,6 +8,7 @@ cd "$ROOT"
 
 HUB_DIR="$ROOT/apps/passport-hub"
 HUB_MAIN="$HUB_DIR/main"
+LIBS_DIR="$ROOT/libs"
 EVAL_SRC="$ROOT/evals/acoustic/eval_acoustic.c"
 
 detect_port() {
@@ -26,17 +27,24 @@ detect_port() {
 }
 
 hub_common_flags() {
-    local flags=(-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -I"$HUB_MAIN" -I"$HUB_MAIN/applets")
-    printf '%s\n' "${flags[@]}"
+    printf '%s\n' \
+        -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
+        -I"$HUB_MAIN" -I"$HUB_MAIN/applets" \
+        -I"$LIBS_DIR/fixed_synth" \
+        -I"$LIBS_DIR/acoustic_trigger" \
+        -I"$LIBS_DIR/retro_ui" \
+        -I"$LIBS_DIR/phys_core"
 }
 
 hub_lib_srcs() {
     printf '%s\n' \
+        "$LIBS_DIR/phys_core/phys_core.c" \
+        "$LIBS_DIR/fixed_synth/synth_audio.c" \
+        "$LIBS_DIR/acoustic_trigger/mic_trigger.c" \
+        "$LIBS_DIR/retro_ui/ui_gfx.c" \
+        "$LIBS_DIR/retro_ui/zh_font_core.c" \
         "$HUB_MAIN/hub_core.c" \
         "$HUB_MAIN/hub_ui.c" \
-        "$HUB_MAIN/synth_audio.c" \
-        "$HUB_MAIN/mic_trigger.c" \
-        "$HUB_MAIN/ui_gfx.c" \
         "$HUB_MAIN/zh_font.c" \
         "$HUB_MAIN/applets/monopoly_core.c" \
         "$HUB_MAIN/applets/monopoly_app.c" \
@@ -72,8 +80,8 @@ cmd_eval() {
         echo "[SKIP] evals/acoustic/eval_acoustic.c not present yet."
         return 0
     fi
-    local trig_inc="$HUB_MAIN"
-    local trig_src="$HUB_MAIN/mic_trigger.c"
+    local trig_inc="$LIBS_DIR/acoustic_trigger"
+    local trig_src="$LIBS_DIR/acoustic_trigger/mic_trigger.c"
     clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
         -I"$trig_inc" "$EVAL_SRC" "$trig_src" -lm -o /tmp/physlab_eval_acoustic
     /tmp/physlab_eval_acoustic
@@ -84,8 +92,8 @@ cmd_preview() {
     local work_dir
     work_dir="$(mktemp -d /tmp/physlab-preview.XXXXXX)"
     trap 'rm -rf "$work_dir"' RETURN
-    local flags=(-std=c11 -O2 -Wall -Wextra -Werror -I"$HUB_MAIN" -I"$HUB_MAIN/applets")
-    local srcs=()
+    local flags=() srcs=()
+    while IFS= read -r l; do flags+=("$l"); done < <(hub_common_flags)
     while IFS= read -r l; do srcs+=("$l"); done < <(hub_lib_srcs)
     clang "${flags[@]}" "$HUB_DIR/test_host/render_preview.c" "${srcs[@]}" -lm -o /tmp/physlab_render_preview
     /tmp/physlab_render_preview "$work_dir"

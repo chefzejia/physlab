@@ -3,9 +3,6 @@ idf_component_register(
         "app_main.c"
         "hub_core.c"
         "hub_ui.c"
-        "ui_gfx.c"
-        "synth_audio.c"
-        "mic_trigger.c"
         "zh_font.c"
         "applets/monopoly_core.c"
         "applets/monopoly_app.c"
@@ -17,6 +14,10 @@ idf_component_register(
         "hw_button.c"
     INCLUDE_DIRS "." "applets"
     REQUIRES
+        fixed_synth
+        acoustic_trigger
+        retro_ui
+        phys_core
         esp_lcd
         esp_driver_spi
         esp_driver_gpio

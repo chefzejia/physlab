@@ -70,30 +70,8 @@ typedef struct {
     hub_host_t host_iface;
 } hub_t;
 
-// --- Shared PRNG ---
-void hub_rng_seed(hub_rng_t *rng, uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3);
-void hub_rng_mix_u64(hub_rng_t *rng, uint64_t entropy);
-uint32_t hub_rng_u32(hub_rng_t *rng);
-uint32_t hub_rng_uniform(hub_rng_t *rng, uint32_t bound);
-
-// --- Shared ADC button decoder ---
-void btn_decoder_init(btn_decoder_t *dec);
-int btn_window_from_mv(int mv);
-int btn_decoder_step(btn_decoder_t *dec, int mv, int64_t now_us,
-                     btn_event_t *out_events, int max_events);
-
-// --- Shared Volume Ladder & Power ---
+// --- Shared Volume Ladder ---
 uint8_t hub_volume_from_index(uint8_t idx);
-uint8_t hub_power_backlight_pct(hub_power_state_t state);
-
-// --- Battery Discharge Ring Logger ---
-void batt_log_init(batt_log_t *log, uint32_t session_id);
-void batt_log_record(batt_log_t *log, uint16_t uptime_min, int8_t soc_pct,
-                     int16_t vcell_mv, hub_power_state_t pwr_state, uint16_t rolls);
-// Copies samples chronologically (oldest first) into out_samples[0..out_cap-1].
-uint16_t batt_log_get_ordered(const batt_log_t *log, batt_sample_t *out_samples,
-                              uint16_t out_cap);
-batt_summary_t batt_log_summarize(const batt_log_t *log);
 
 // --- Hub Registry & Lifecycle ---
 const physlab_applet_t *hub_get_applet(uint8_t idx);

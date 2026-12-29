@@ -10,14 +10,11 @@ apps/passport-hub/main/
 ├── board_pins.h               # 板卡引脚与时序单一真相源
 ├── hw_display.{h,c}           # ST7789P3 2×240×32 DMA ping-pong 分条刷屏
 ├── hw_audio.{h,c}             # ES8311 全双工 24 kHz 播音 + GPIO4 麦克风拾音
-├── mic_trigger.{h,c}          # 纯 C 定点离线拍桌/双拍声学触发器（含消隐门限）
 ├── hw_button.{h,c}            # ADC1_CH0 单一所有者轮询任务（发布 live mV）
 ├── hw_i2c_batt.{h,c}          # I2C_NUM_0 单总线共享 + CW2017 SOC/mV 读数
-├── synth_audio.{h,c}          # 纯 C 24 kHz 定点整数多声部 DSP 合成器（11 种音效）
-├── ui_gfx.{h,c}               # Famicom/GBA 奶油卡片原语、Bayer 抖动、R=30 圆角裁切
-├── zh_font.{h,c}              # 100 字 16×16 4-bit 抗锯齿中文字库 + 8×12 ASCII
+├── zh_font.c                  # 100 字 16×16 4-bit 抗锯齿中文字库 + 8×12 ASCII（头在 libs/retro_ui/）
 ├── hub_types.h                # 5 回调纯 C 卡带契约（physlab_applet_t）
-├── hub_core.{h,c}             # Hub 状态机、union 静态槽、RNG、ADC 解码、退出隔离
+├── hub_core.{h,c}             # Hub 状态机、union 静态槽、退出隔离
 ├── hub_ui.{h,c}               # 首页奶油卡片轮播（大富翁 / 抽顺位 / 硬件检测）
 └── applets/
     ├── monopoly_core.{h,c}    # 28 份权重、无偏采样、0.5s 滚筒与 5 手记录
@@ -25,6 +22,8 @@ apps/passport-hub/main/
     ├── order_app.{h,c}        # 2 号卡带：抽顺位（2–12 人实时亮牌槽，单步防连按）
     └── board_diag_app.{h,c}   # 3 号卡带：硬件检测（按键 / 电池 / 喇叭 / 屏幕）
 ```
+
+共享纯 C 底座组件位于仓根 `libs/`：`fixed_synth`、`acoustic_trigger`、`retro_ui`、`phys_core`。
 
 ## 按键操作
 
@@ -77,22 +76,12 @@ apps/passport-hub/main/
 ## 测试、构建与烧录
 
 ```bash
-# 1. 主机测试（ASan + UBSan）
-M=apps/passport-hub/main
-clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-  -I"$M" -I"$M/applets" \
-  "$M/hub_core.c" "$M/hub_ui.c" "$M/ui_gfx.c" "$M/synth_audio.c" "$M/mic_trigger.c" "$M/zh_font.c" \
-  "$M/applets/monopoly_core.c" "$M/applets/monopoly_app.c" "$M/applets/order_app.c" "$M/applets/board_diag_app.c" \
-  apps/passport-hub/test_host/test_hub.c -lm -o /tmp/test_hub && /tmp/test_hub
-
-# 2. 重新生成中文字库（如需修改文案）
-uv run --with pillow python3 apps/passport-hub/tools/gen_zh_font.py
-
-# 3. ESP-IDF v5.5.3 编译与体积检查
-source "$HOME/esp/esp-idf/export.sh"
-cd apps/passport-hub && idf.py build && idf.py size
-# 真机烧录前请先确认目标串口（如 /dev/cu.usbmodem*）并经用户确认：
-# idf.py -p /dev/cu.usbmodemXXXX flash monitor
+# 在仓库根目录一键运行：
+./lab check      # 文档链接 + 主机 ASan/UBSan 全测 + 离线黑盒声学 Eval
+./lab font       # 重新生成 apps/passport-hub/main/zh_font.c（如需改文案）
+./lab preview    # 渲染 3×2 离线预览拼图
+./lab build      # ESP-IDF v5.5.3 编译与体积检查
+./lab flash      # 真机烧录前请先确认目标串口（如 /dev/cu.usbmodem*）并经用户确认
 ```
 
 ## 许可说明

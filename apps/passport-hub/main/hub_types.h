@@ -1,9 +1,10 @@
-// Shared pure C contracts for physlab Hub, ADC buttons, RNG, and cartridges.
+// Shared pure C contracts for physlab Hub and cartridges.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 #include "mic_trigger.h"
+#include "phys_core.h"
 #include "synth_audio.h"
 
 #ifdef __cplusplus
@@ -17,92 +18,6 @@ extern "C" {
 // --- Hold-OK Exit Timing ---
 #define HUB_EXIT_SHOW_MS      300u
 #define HUB_EXIT_HOLD_MS      1000u
-
-// --- 3-Stage Power-Saving Backlight & Sleep ---
-#define HUB_BL_ACTIVE_PCT     65u
-#define HUB_BL_DIM_PCT        25u
-#define HUB_BL_OFF_PCT        0u
-#define HUB_IDLE_DIM_MS       15000u   // 15 s -> dim to 25%
-#define HUB_IDLE_SLEEP_MS     120000u  // 2 min -> backlight off + ST7789 Sleep In
-
-typedef enum {
-    HUB_PWR_ACTIVE = 0,
-    HUB_PWR_DIM    = 1,
-    HUB_PWR_SLEEP  = 2
-} hub_power_state_t;
-
-// --- Battery Discharge Ring Log (5-min intervals x 72 = 6 h) ---
-#define BATT_LOG_MAGIC        0x50484231u // "PHB1"
-#define BATT_LOG_CAP          72u
-#define BATT_LOG_INTERVAL_MS  300000u     // 5 min
-
-typedef struct {
-    uint16_t uptime_min;
-    int8_t   soc_pct;
-    uint8_t  pwr_state;
-    int16_t  vcell_mv;
-    uint16_t rolls;
-} batt_sample_t;
-
-typedef struct {
-    uint32_t magic;
-    uint32_t session_id;
-    uint16_t count;
-    uint16_t write_idx;
-    batt_sample_t samples[BATT_LOG_CAP];
-} batt_log_t;
-
-typedef struct {
-    bool valid;
-    uint16_t sample_count;
-    uint16_t elapsed_min;
-    int8_t start_soc;
-    int8_t end_soc;
-    int16_t start_mv;
-    int16_t end_mv;
-    uint16_t total_rolls;
-    float drain_pct_per_hr;
-    float est_full_hours; // > 0 only when elapsed_min >= 15 and SOC dropped > 0
-} batt_summary_t;
-
-// --- ADC Resistor-Ladder Button Decoder ---
-typedef enum {
-    BTN_ID_NONE = -1,
-    BTN_ID_UP   = 0,
-    BTN_ID_DOWN = 1,
-    BTN_ID_OK   = 2,
-    BTN_ID_MIC  = 3
-} btn_id_t;
-
-typedef enum {
-    BTN_EV_NONE = 0,
-    BTN_EV_PRESS_DOWN,
-    BTN_EV_SHORT_CLICK,
-    BTN_EV_LONG_PRESS,
-    BTN_EV_RELEASE,
-    BTN_EV_MIC_TRIGGER
-} btn_ev_type_t;
-
-typedef struct {
-    btn_id_t id;
-    btn_ev_type_t type;
-    int64_t timestamp_us;
-} btn_event_t;
-
-typedef struct {
-    int locked;
-    int candidate;
-    int64_t candidate_since_us;
-    int64_t press_since_us;
-    bool pending;
-    bool long_fired;
-    uint32_t glitch_count;
-} btn_decoder_t;
-
-// --- PRNG (Xoshiro256** seeded via SplitMix64) ---
-typedef struct {
-    uint64_t s[4];
-} hub_rng_t;
 
 // --- Hardware Telemetry ---
 typedef struct {

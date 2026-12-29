@@ -390,6 +390,7 @@ static void check_string(const char *s) {
 }
 
 static void test_zh_glyphs_and_bezel_mask(void) {
+    zh_font_bind(g_zh_glyphs, g_zh_glyph_count);
     for (uint8_t i = 0; i < HUB_APPLET_COUNT; ++i) {
         const physlab_applet_t *a = hub_get_applet(i);
         check_string(a->title_zh);
