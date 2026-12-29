@@ -98,11 +98,15 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
                                 uint32_t count, bool speaker_active) {
     if (!mt || !samples || count == 0u) return MIC_EV_NONE;
 
-    // 1-pole DC blocker + frame MAV/peak/hysteresis-ZCR stats (100% integer math).
+    // 1-pole DC blocker + frame MAV/peak/active-normalized hysteresis-ZCR stats (integer math).
+    int32_t zcr_thr = (int32_t)(mt->noise_floor_q8 >> 7); // 2 * floor_mav
+    if (zcr_thr < 64) zcr_thr = 64;
+
     int32_t peak = 0;
     uint32_t sum_abs = 0u;
     uint16_t zcr = 0u;
-    int8_t prev_sign = (mt->dc_prev_y > 32) ? 1 : ((mt->dc_prev_y < -32) ? -1 : 0);
+    uint32_t active_samples = 0u;
+    int8_t prev_sign = (mt->dc_prev_y > zcr_thr) ? 1 : ((mt->dc_prev_y < -zcr_thr) ? -1 : 0);
     for (uint32_t i = 0; i < count; ++i) {
         int32_t x = (int32_t)samples[i];
         int32_t y = x - mt->dc_prev_x + ((mt->dc_prev_y * 253) >> 8);
@@ -111,17 +115,24 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
         mt->dc_prev_x = x;
         mt->dc_prev_y = y;
 
-        if (y > 32) {
+        if (y > zcr_thr) {
             if (prev_sign < 0) zcr++;
             prev_sign = 1;
-        } else if (y < -32) {
+            active_samples++;
+        } else if (y < -zcr_thr) {
             if (prev_sign > 0) zcr++;
             prev_sign = -1;
+            active_samples++;
         }
 
         int32_t ay = (y < 0) ? -y : y;
         if (ay > peak) peak = ay;
         sum_abs += (uint32_t)ay;
+    }
+
+    if (active_samples >= 24u && active_samples < count) {
+        uint32_t norm = ((uint32_t)zcr * count) / active_samples;
+        zcr = (norm > 255u) ? 255u : (uint16_t)norm;
     }
 
     const int32_t mav = (int32_t)(sum_abs / count);
