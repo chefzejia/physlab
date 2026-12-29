@@ -207,12 +207,13 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
         if (base_mav < floor_mav) base_mav = floor_mav;
 
         bool is_second_cand = (mt->mode == MIC_TRIG_DOUBLE && mt->double_window_frames > 0u);
+        // Calibrated for ES8311 +18 dB desk capture (floor ~46-83, palm slap peak ~2200-2800).
         const int32_t min_peak = is_second_cand
-                                 ? ((floor_mav * 16 > 2200) ? (floor_mav * 16) : 2200)
-                                 : ((floor_mav * 22 > 3000) ? (floor_mav * 22) : 3000);
+                                 ? ((floor_mav * 14 > 1800) ? (floor_mav * 14) : 1800)
+                                 : ((floor_mav * 18 > 2200) ? (floor_mav * 18) : 2200);
         const int32_t min_mav  = is_second_cand
-                                 ? ((floor_mav * 4  > 300)  ? (floor_mav * 4)  : 300)
-                                 : ((floor_mav * 5  > 400)  ? (floor_mav * 5)  : 400);
+                                 ? ((floor_mav * 3  > 240)  ? (floor_mav * 3)  : 240)
+                                 : ((floor_mav * 4  > 320)  ? (floor_mav * 4)  : 320);
 
         if (!mt->cand_active) {
             if (mt->refractory_frames == 0u && mt->cooldown_frames == 0u &&
@@ -253,7 +254,7 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
                 uint8_t tail_pct = (tail_pct_u32 > 255u) ? 255u : (uint8_t)tail_pct_u32;
 
                 bool fast_decay      = (tail_mav * 10 <= mt->cand_mav_max * 5);
-                bool low_zcr         = (mt->cand_zcr <= 65u);
+                bool low_zcr         = (mt->cand_zcr <= 70u);
                 bool is_second       = mt->cand_is_second;
 
                 report_peak = mt->cand_peak_max;

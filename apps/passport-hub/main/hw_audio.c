@@ -45,6 +45,8 @@ static portMUX_TYPE s_mic_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_speaker_active;
 static volatile bool s_rx_ready;
 static volatile int s_mic_target_mode = MIC_TRIG_OFF;
+static volatile uint32_t s_cmd_q_drops;
+static volatile uint32_t s_i2s_write_errs;
 
 // Wrapper fixing esp_codec_dev 1.6.2 full-duplex enable/set_fmt ordering
 // (matches upstream FoloToy/ai-passport bsp_audio.c).
@@ -122,7 +124,10 @@ static void audio_task(void *arg) {
             if (a > tx_peak) tx_peak = a;
         }
         s_speaker_active = (tx_peak > 400);
-        (void)esp_codec_dev_write(s_dev, s_pcm_tx, sizeof(s_pcm_tx));
+        if (esp_codec_dev_write(s_dev, s_pcm_tx, sizeof(s_pcm_tx)) != ESP_CODEC_DEV_OK) {
+            s_i2s_write_errs++;
+            ESP_LOGW(TAG, "esp_codec_dev_write err (total=%lu)", (unsigned long)s_i2s_write_errs);
+        }
     }
 }
 
@@ -365,7 +370,11 @@ void hw_audio_trigger(sfx_id_t id, float speed_0_to_1) {
         .sfx = id,
         .speed = speed_0_to_1,
     };
-    (void)xQueueSend(s_cmd_q, &cmd, 0);
+    if (xQueueSend(s_cmd_q, &cmd, 0) != pdTRUE) {
+        s_cmd_q_drops++;
+        ESP_LOGW(TAG, "audio cmd queue full; dropped sfx=%d (total=%lu)",
+                 (int)id, (unsigned long)s_cmd_q_drops);
+    }
 }
 
 void hw_audio_set_volume(uint8_t volume_pct) {
@@ -376,7 +385,11 @@ void hw_audio_set_volume(uint8_t volume_pct) {
         .sfx = SFX_NONE,
         .speed = 0.0f,
     };
-    (void)xQueueSend(s_cmd_q, &cmd, 0);
+    if (xQueueSend(s_cmd_q, &cmd, 0) != pdTRUE) {
+        s_cmd_q_drops++;
+        ESP_LOGW(TAG, "audio cmd queue full; dropped vol=%u (total=%lu)",
+                 (unsigned)volume_pct, (unsigned long)s_cmd_q_drops);
+    }
 }
 
 void hw_audio_set_mic_mode(mic_trig_mode_t mode) {

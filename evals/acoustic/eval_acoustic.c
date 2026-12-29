@@ -237,11 +237,12 @@ static int run_single_pos_suite(int *out_cases, int *out_tp, float *out_p99) {
         int16_t amb;
     } surface_t;
 
-    const surface_t surfaces[4] = {
+    const surface_t surfaces[5] = {
         { "wood_320hz",     9000.0f,  15.0f, 320.0f, 50 },
         { "hollow_240hz",   8500.0f,  24.0f, 240.0f, 50 },
         { "clipped_slam",  65000.0f,  10.0f, 320.0f, 50 },
         { "crisp_900hz",    7500.0f,  10.0f, 900.0f, 50 },
+        { "palm_slap",      2500.0f,  11.0f, 1600.0f, 60 },
     };
 
     float lats[MAX_LATENCIES];
@@ -249,7 +250,7 @@ static int run_single_pos_suite(int *out_cases, int *out_tp, float *out_p99) {
     int cases = 0, tp = 0;
     mic_trigger_t mt;
 
-    for (int s = 0; s < 4; ++s) {
+    for (int s = 0; s < 5; ++s) {
         for (int ph = 0; ph < 8; ++ph) {
             cases++;
             mic_trigger_init(&mt, MIC_TRIG_SINGLE);
@@ -321,7 +322,7 @@ static int run_double_pos_suite(int *out_cases, int *out_tp, float *out_p99) {
                 (void)mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false);
             }
 
-            float amp2 = 2800.0f + (float)((g % 4) * 550);
+            float amp2 = 2100.0f + (float)((g % 4) * 550);
             float lat = 0.0f;
             if (feed_impulse(&mt, amp2, off2, 8.5f, 340.0f, 50, 8, false, NULL, &lat)) {
                 tp++;
