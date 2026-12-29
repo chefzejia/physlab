@@ -389,9 +389,13 @@ static void check_string(const char *s) {
             }
             uint32_t ink = 0;
             for (uint32_t i = 0; i < ZH_FONT_BYTES; ++i) {
-                ink += (bm[i] >> 4) + (bm[i] & 0x0Fu);
+                uint8_t b = bm[i];
+                while (b) {
+                    ink += b & 1u;
+                    b >>= 1;
+                }
             }
-            assert(ink > 80u);
+            assert(ink >= 12u);
         }
     }
 }

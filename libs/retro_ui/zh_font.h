@@ -1,5 +1,5 @@
 // Font types and lookup API for retro_ui (implemented in zh_font_core.c).
-// Apps bind their own sorted 16x16 4-bit zh_glyph_t table via zh_font_bind().
+// Apps bind their own sorted 16x16 1-bit MSB-first zh_glyph_t table (32 bytes/glyph) via zh_font_bind().
 #pragma once
 
 #include <stdint.h>
@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define ZH_FONT_SIZE     16u
-#define ZH_FONT_BYTES    128u
+#define ZH_FONT_BYTES    32u
 #define ASCII_FONT_W     8u
 #define ASCII_FONT_H     12u
 

@@ -448,7 +448,7 @@ void ui_draw_mixed_text_row(rgb_t *row, int y, int start_x, int start_y,
         if (cp == 0u) break;
         if (cp < 0x80u) {
             int glyph_h = (int)ASCII_FONT_H * ascii_scale;
-            int gy_off = (ascii_scale == 1) ? 2 : 0;
+            int gy_off = (ascii_scale == 1) ? 1 : 0;
             int local_y = y - (start_y + gy_off);
             if (local_y >= 0 && local_y < glyph_h) {
                 const uint8_t *bm = ascii_font_find((char)cp);
@@ -467,13 +467,11 @@ void ui_draw_mixed_text_row(rgb_t *row, int y, int start_x, int start_y,
             if (local_y >= 0 && local_y < (int)ZH_FONT_SIZE) {
                 const uint8_t *bm = zh_font_find(cp);
                 if (bm) {
-                    const uint8_t *row_bytes = bm + local_y * 8;
+                    const uint8_t *row_bytes = bm + local_y * 2;
+                    uint16_t bits = (uint16_t)(((uint16_t)row_bytes[0] << 8) | row_bytes[1]);
                     for (int cx = 0; cx < (int)ZH_FONT_SIZE; ++cx) {
-                        uint8_t packed = row_bytes[cx >> 1];
-                        uint8_t a4 = (cx & 1) ? (packed & 0x0Fu) : (packed >> 4);
-                        if (a4 > 0u) {
-                            uint8_t pa = (uint8_t)(((uint32_t)a4 * alpha) / 15u);
-                            ui_put_px(row, cur_x + cx, color, pa);
+                        if (bits & (0x8000u >> cx)) {
+                            ui_put_px(row, cur_x + cx, color, alpha);
                         }
                     }
                 }

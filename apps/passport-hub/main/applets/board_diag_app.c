@@ -133,11 +133,11 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
 
         // Card 1: Keys (y=48..105)
         ui_draw_card_row(row, y, 14, 48, 223, 105, 8, 2, FC_PAPER, FC_INK, true, 2, 2, FC_INK);
-        if (y >= 53 && y <= 71) {
+        if (y >= 51 && y <= 72) {
             ui_draw_mixed_text_row(row, y, 24, 54, "按键", 1, FC_INK, 255);
             int sw = ui_measure_mixed_text(k_lbl, 1) + 14;
             int sx1 = 213, sx0 = sx1 - sw;
-            ui_draw_card_row(row, y, sx0, 53, sx1, 71, 5, 2, k_fill, FC_INK, false, 0, 0, FC_INK);
+            ui_draw_card_row(row, y, sx0, 51, sx1, 72, 5, 2, k_fill, FC_INK, false, 0, 0, FC_INK);
             ui_draw_mixed_text_row(row, y, sx0 + 7, 54, k_lbl, 1, k_txt, 255);
         }
         if (y >= 73 && y <= 88) {
@@ -234,7 +234,7 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
             ui_draw_hline(row, 24, 212, FC_WARM_GREY, 255);
         }
         if (y >= 195 && y <= 214) {
-            ui_draw_mixed_text_row(row, y, 24, 196, "麦克风", 1, FC_INK, 255);
+            ui_draw_mixed_text_row(row, y, 24, 197, "麦克风", 1, FC_INK, 255);
             if (y >= 200 && y <= 209 && m_bar_x1 > m_bar_x0 + 4) {
                 if (y == 200 || y == 209) {
                     ui_draw_hline(row, m_bar_x0, m_bar_x1, FC_INK, 255);
@@ -259,7 +259,7 @@ static void diag_render_strip(const void *vctx, const hub_render_ctx_t *rctx,
                     }
                 }
             }
-            ui_draw_card_row(row, y, m_pill_x0, 196, m_pill_x1, 213, 4, 1,
+            ui_draw_card_row(row, y, m_pill_x0, 195, m_pill_x1, 214, 4, 1,
                              m_fill, FC_INK, false, 0, 0, FC_INK);
             if (y >= 197 && y <= 212) {
                 ui_draw_mixed_text_row(row, y, m_pill_x0 + 5, 197, m_lbl, 1, m_txt, 255);

@@ -14,7 +14,7 @@ apps/passport-hub/main/
 ├── hw_audio.{h,c}             # ES8311 全双工 24 kHz 播音 + GPIO4 麦克风拾音
 ├── hw_button.{h,c}            # ADC1_CH0 单一所有者轮询任务（发布 live mV）
 ├── hw_i2c_batt.{h,c}          # I2C_NUM_0 单总线共享 + CW2017 SOC/mV 读数
-├── zh_font.c                  # 88 字 16×16 4-bit 抗锯齿中文字库数据（查表与 8×12 ASCII 在 libs/retro_ui/）
+├── zh_font.c                  # 88 字 16×16 1-bit 点阵中文字库数据（寒蝉点阵体 ChillBitmap_16px，SIL OFL 1.1；查表与同源 8×12 ASCII 在 libs/retro_ui/）
 ├── hub_types.h                # 5 回调纯 C 卡带契约（physlab_applet_t）
 ├── hub_core.{h,c}             # Hub 状态机、union 静态槽、退出隔离
 ├── hub_ui.{h,c}               # 首页奶油卡片轮播（大富翁 / 抽顺位 / 硬件检测）
@@ -80,7 +80,7 @@ apps/passport-hub/main/
 ```bash
 # 在仓库根目录一键运行：
 ./lab check      # 文档链接 + 主机 ASan/UBSan 全测 + 离线黑盒声学 Eval
-./lab font       # 仅改中文文案时重跑（依赖 macOS 系统字体 Hiragino Sans GB / Menlo；预生成字库已入仓，构建固件无需执行）
+./lab font       # 仅改中文文案时重跑（使用开源 ChillBitmap_16px SIL OFL 1.1，自动缓存至 ~/.cache/physlab/；预生成字库已入仓，构建固件无需执行）
 ./lab preview    # 渲染 3×2 离线预览拼图
 ./lab build      # ESP-IDF v5.5.3 编译与体积检查
 ./lab flash      # 真机烧录（烧录前确认目标串口，如 /dev/cu.usbmodem*）
@@ -88,4 +88,4 @@ apps/passport-hub/main/
 
 ## 许可说明
 
-本作品代码采用仓库根目录 Apache-2.0 协议；ST7789P3 厂商初始化序列与硬件引脚常量参考自 [FoloToy/ai-passport](https://github.com/FoloToy/ai-passport)（MIT 协议）。
+本作品代码采用仓库根目录 Apache-2.0 协议；ST7789P3 厂商初始化序列与硬件引脚常量参考自 [FoloToy/ai-passport](https://github.com/FoloToy/ai-passport)（MIT 协议）；中英文点阵字库提取自寒蝉点阵体 `ChillBitmap_16px`（[Warren2060/ChillBitmap](https://github.com/Warren2060/ChillBitmap)，SIL OFL 1.1）。
