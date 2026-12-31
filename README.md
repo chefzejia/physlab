@@ -1,43 +1,120 @@
+<div align="center">
+
 # physlab
 
-开源物理/硬件实验室（Apache-2.0），按硬件载体与生活场景沉淀可验证的板卡档案、独立实体互动作品与可复用纯 C 组件。
+An open-source hardware & physical computing lab organized by **physical carrier × real-life scenario**, delivering verified board profiles, standalone interactive gadgets, and zero-SDK pure-C primitives.
 
-![physlab Hub 像素预览](docs/media/passport-hub-showcase.png)
+[![Release](https://img.shields.io/github/v/release/chefzejia/physlab?style=flat-square&color=E67E22)](https://github.com/chefzejia/physlab/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
+[![Hardware](https://img.shields.io/badge/hardware-ESP32--C3-2E7D32?style=flat-square)](boards/folotoy-ai-passport-v1/README.md)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5.3-1565C0?style=flat-square)](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/)
 
-## 作品与快速上手
+**English** | [简体中文](README.zh-CN.md)
 
-| 作品 | 目标板卡 | 工具链 | 简介 |
+<br />
+
+<table>
+  <tr>
+    <td align="center" width="245">
+      <a href="docs/media/passport-hub-demo.mp4">
+        <img src="docs/media/passport-hub-demo.webp" alt="physlab Hub Demo" width="245" />
+      </a>
+      <br />
+      <sub>Knock-to-roll demo (<a href="docs/media/passport-hub-demo.mp4">1080p MP4 with audio</a>)</sub>
+    </td>
+    <td align="center" width="497">
+      <img src="docs/media/passport-hub-showcase.png" alt="physlab Hub Pixel Showcase" width="497" />
+      <br />
+      <sub>1:1 firmware render (<code>ChillBitmap_16px</code> 1-bit pixel font)</sub>
+    </td>
+  </tr>
+</table>
+
+[▶ Watch 1080p MP4 with audio](docs/media/passport-hub-demo.mp4)
+
+</div>
+
+## Overview
+
+`physlab` bridges software tooling and real physical devices without turning into a monolithic home-automation hub:
+
+- **Carrier-first documentation**: Board pinouts, bus quirks, power profiles, and recovery flows are documented per physical device — not grouped by MCU family.
+- **Standalone scenario apps**: Each project in `apps/` solves a concrete everyday interaction and picks its own toolchain (ESP-IDF, ESPHome, PlatformIO, MicroPython, Go, etc.).
+- **Zero-SDK pure-C primitives**: Shared DSP, acoustic triggering, retro pixel UI, and input/power helpers live in `libs/` with no ESP-IDF dependency, so they compile and run natively on the host under ASan/UBSan.
+- **Real-signal evaluation discipline**: Synthetic tests guard deterministic math and state-machine boundaries, while sensor tuning is calibrated against real captured signals rather than synthetic waveforms.
+
+## Projects
+
+| Project | Target Board | Toolchain | Summary |
 | --- | --- | --- | --- |
-| [apps/passport-hub](apps/passport-hub/README.md) | FoloToy AI Passport 1 代 | ESP-IDF `v5.5.3` | Famicom / GBA 奶油卡片风单固件工具 Hub（内置「大富翁」「抽顺位」与「硬件检测」） |
+| [`apps/passport-hub`](apps/passport-hub/README.md) *(Chinese)* | FoloToy AI Passport v1 | ESP-IDF `v5.5.3` | Famicom/GBA cream-card single-firmware Hub with **Monopoly Spinner**, **Order Draw** (2–12 players), and **Hardware Diagnostics** |
 
-不想搭建 ESP-IDF 编译环境？可直接前往 [GitHub Releases](https://github.com/chefzejia/physlab/releases) 下载单文件合并固件（`*-merged.bin`）与 `SHA256SUMS.txt`，通过 `esptool.py` 从 `0x0` 一行命令烧录。
+### Prebuilt Quick Start (No Toolchain Required)
 
-## 支持的板卡
-
-| 板卡 | 主控与存储 | 关键外设 | 档案 |
-| --- | --- | --- | --- |
-| FoloToy AI Passport 1 代 | `ESP32-C3` · 8 MB Flash · 无 PSRAM | 240×320 ST7789P3 彩屏、ES8311 音频、CW2017 电量计、3 颗 ADC 实体键 | [boards/folotoy-ai-passport-v1/README.md](boards/folotoy-ai-passport-v1/README.md) |
-
-## 目录结构
-
-- **`boards/<板卡>/`**：硬件真相速查卡，记录引脚、总线地址、实机坑点与刷机/恢复方式。
-- **`apps/<作品>/`**：按生活场景高内聚组织的独立作品，各自选用合适的工具链（ESP-IDF / ESPHome / PlatformIO / MicroPython / Go 等）。
-- **`libs/`**：零硬件/零 SDK 耦合的纯 C 可复用组件（`fixed_synth`、`acoustic_trigger`、`retro_ui`、`phys_core`），既可作为 ESP-IDF 组件编译，也可脱离真机在主机直跑测试与评测。
-- **`evals/`**：面向真实物理信号的离线黑盒评测与门禁记分板（当前含 [evals/acoustic/README.md](evals/acoustic/README.md)）。
-
-## 本地开发工具
+Download `passport-hub-v0.1.1-esp32c3-merged.bin` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/chefzejia/physlab/releases), connect your device with a data-capable USB-C cable, and flash from `0x0`:
 
 ```bash
-./lab check         # 文档链接 + 主机 ASan/UBSan 全测 + 离线黑盒声学 Eval
-./lab preview       # 渲染 3×2 像素级离线预览拼图
-./lab build         # ESP-IDF 编译与体积核验
-./lab flash         # 真机烧录（自动探测 /dev/cu.usbmodem*）
-./lab capture       # 无复位原始串口采录（115200，用于信号标定）
-./lab install-hook  # 可选：安装本地 pre-push 钩子自动跑 ./lab check
+# Verify checksum
+shasum -a 256 -c SHA256SUMS.txt
+
+# Flash single merged image (macOS: /dev/cu.usbmodem*, Linux: /dev/ttyACM*)
+esptool.py --chip esp32c3 -p <PORT> -b 460800 \
+  --before default_reset --after hard_reset \
+  write_flash 0x0 passport-hub-v0.1.1-esp32c3-merged.bin
 ```
 
-## 安全与许可
+## Supported Hardware
 
-- **敬畏 220V 强电**：严禁裸接继电器直控市电；强电控制仅使用认证成品、弱电干接点或设备通讯接口。
-- **凭证与数据隔离**：切勿提交 Wi-Fi 密码、API 密钥、设备二维码秘密、个人数据或 Flash 备份（已由 `.gitignore` 忽略）。
-- **开源许可**：本仓库采用 [Apache-2.0](LICENSE) 协议；上游板卡参考仓库若为 MIT 等协议，已在对应板卡档案中独立注明。
+| Board | MCU & Memory | Key Peripherals | Profile |
+| --- | --- | --- | --- |
+| FoloToy AI Passport v1 | `ESP32-C3` · 8 MB Flash · no PSRAM | 240×320 `ST7789P3` LCD, `ES8311` full-duplex audio, `CW2017` fuel gauge, 3-key ADC ladder | [`boards/folotoy-ai-passport-v1/README.md`](boards/folotoy-ai-passport-v1/README.md) *(Chinese)* |
+
+## Repository Structure
+
+```text
+physlab/
+├── boards/
+│   └── folotoy-ai-passport-v1/   # Pinout truth, bus gotchas, flash & recovery guide
+├── apps/
+│   └── passport-hub/             # Standalone Hub firmware, cartridges & font generator
+├── libs/
+│   ├── fixed_synth/              # Fixed-point polyphonic chiptune SFX synthesizer
+│   ├── acoustic_trigger/         # Single/double knock detector (no FPU required)
+│   ├── retro_ui/                 # Row-streaming retro card UI + 1-bit font core
+│   └── phys_core/                # Button debounce, power state machine & battery log
+├── evals/
+│   └── acoustic/                 # Offline synthetic boundary Eval gate (154 cases)
+├── docs/
+│   └── media/                    # Showcase PNG, animated WebP & 1080p demo MP4
+└── lab                           # Zero-cloud local workbench CLI
+```
+
+## Local Development
+
+**Prerequisites**
+- Host checks & preview: `clang` (with ASan/UBSan), `python3`, and [`uv`](https://docs.astral.sh/uv/) (for Pillow image/font tools).
+- Firmware build & flash: [ESP-IDF `v5.5.3`](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/) (default path `$HOME/esp/esp-idf` or override via `IDF_PATH`).
+
+```bash
+./lab check         # Markdown links + glyph coverage + ASan/UBSan host tests + acoustic Eval
+./lab preview       # Render 3×2 pixel-accurate offline UI showcase
+./lab font          # Regenerate 1-bit Chinese glyph table (auto-caches ChillBitmap_16px)
+./lab build         # Compile ESP32-C3 firmware and print size report
+./lab flash         # Flash connected device (auto-detects /dev/cu.usbmodem*)
+./lab capture       # Capture raw 115200 serial logs without resetting the chip
+./lab install-hook  # Optional: run ./lab check automatically on git pre-push
+```
+
+## Safety & Engineering Principles
+
+- **Mains Voltage Redline (220V AC)**: Never wire bare or unisolated relays directly to mains power. Use only certified off-the-shelf smart hardware, isolated dry contacts, or low-voltage communication interfaces.
+- **Credential & Dump Hygiene**: Never commit Wi-Fi passwords, API keys, device QR secrets, unredacted logs, or raw Flash backups (excluded via `.gitignore`).
+- **Sim-to-Real Discipline**: Record real sensor signals before tuning physical interaction algorithms; never bend real-device-verified parameters to chase synthetic waveforms.
+
+## Contributing & License
+
+- **Pull Requests**: Run `./lab check` locally before proposing changes, keep commits linear and atomic, and report `Build` / `Host tests` / `Black-box Eval` / `Device tests` separately for firmware modifications.
+- **License**: Licensed under the [Apache-2.0](LICENSE) License.
+- **Third-Party Attributions**:
+  - Board pin definitions and `ST7789P3` initialization sequences reference [FoloToy/ai-passport](https://github.com/FoloToy/ai-passport) (MIT).
+  - Embedded pixel font glyphs are generated from `ChillBitmap_16px` ([Warren2060/ChillBitmap](https://github.com/Warren2060/ChillBitmap), SIL OFL 1.1).
