@@ -304,10 +304,12 @@ void app_main(void) {
         } else {
             next_anim_frame_ms = 0u;
             // Wake on next idle power transition, OSD/exit timer, NVS save, or battery refresh.
-            uint32_t idle_target = (s_hub.power_state == HUB_PWR_ACTIVE)
-                                   ? (s_hub.last_activity_ms + HUB_IDLE_DIM_MS)
-                                   : (s_hub.last_activity_ms + HUB_IDLE_SLEEP_MS);
-            wait_ticks = clamp_wait_ms((int32_t)(idle_target - t), pdMS_TO_TICKS(BATT_REFRESH_MS));
+            wait_ticks = pdMS_TO_TICKS(BATT_REFRESH_MS);
+            int32_t to_pwr = hub_next_power_ms(&s_hub, t);
+            if (to_pwr >= 0) {
+                TickType_t pt = (to_pwr == 0) ? 0 : clamp_wait_ms(to_pwr, wait_ticks);
+                if (pt < wait_ticks) wait_ticks = pt;
+            }
             int32_t to_evt = hub_next_wakeup_ms(&s_hub, t);
             if (to_evt >= 0) {
                 TickType_t et = (to_evt == 0) ? 0 : clamp_wait_ms(to_evt, wait_ticks);

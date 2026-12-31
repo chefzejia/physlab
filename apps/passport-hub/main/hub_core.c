@@ -88,6 +88,10 @@ static void host_request_redraw(void *user) {
     hub->ui_dirty = true;
 }
 
+static bool hub_in_stay_awake_monopoly(const hub_t *hub) {
+    return hub && hub->screen == HUB_SCREEN_APPLET && hub->active_idx == HUB_APPLET_MONOPOLY;
+}
+
 const physlab_applet_t *hub_get_applet(uint8_t idx) {
     if (idx >= HUB_APPLET_COUNT) return s_applets[0];
     return s_applets[idx];
@@ -338,15 +342,18 @@ bool hub_tick(hub_t *hub, uint32_t now_ms) {
         }
     }
 
-    // 3-stage idle backlight transition (only when no active user action / spin).
+    // Idle backlight transition: Monopoly dims after 30 s and stays awake indefinitely;
+    // other screens dim after 15 s and sleep after 2 min.
+    bool stay_awake = hub_in_stay_awake_monopoly(hub);
+    uint32_t dim_ms = stay_awake ? HUB_MONOPOLY_DIM_MS : HUB_IDLE_DIM_MS;
     uint32_t idle_ms = now_ms - hub->last_activity_ms;
-    if (idle_ms >= HUB_IDLE_SLEEP_MS) {
+    if (!stay_awake && idle_ms >= HUB_IDLE_SLEEP_MS) {
         hub->power_state = HUB_PWR_SLEEP;
         hub->ok_held = false;
         hub->host_iface.exit_holding = false;
         hub->exit_hold_progress = 0.0f;
         return false;
-    } else if (idle_ms >= HUB_IDLE_DIM_MS) {
+    } else if (idle_ms >= dim_ms) {
         if (hub->power_state == HUB_PWR_ACTIVE) {
             hub->power_state = HUB_PWR_DIM;
         }
@@ -382,6 +389,21 @@ int32_t hub_next_wakeup_ms(const hub_t *hub, uint32_t now_ms) {
         if (best < 0 || rem < best) best = rem;
     }
     return best;
+}
+
+int32_t hub_next_power_ms(const hub_t *hub, uint32_t now_ms) {
+    if (!hub || hub->power_state == HUB_PWR_SLEEP) return -1;
+    bool stay_awake = hub_in_stay_awake_monopoly(hub);
+    uint32_t target;
+    if (hub->power_state == HUB_PWR_ACTIVE) {
+        target = hub->last_activity_ms + (stay_awake ? HUB_MONOPOLY_DIM_MS : HUB_IDLE_DIM_MS);
+    } else if (stay_awake) {
+        return -1;
+    } else {
+        target = hub->last_activity_ms + HUB_IDLE_SLEEP_MS;
+    }
+    int32_t rem = (int32_t)(target - now_ms);
+    return (rem > 0) ? rem : 0;
 }
 
 void hub_render_strip(const hub_t *hub, uint32_t now_ms, int y0, int y1,

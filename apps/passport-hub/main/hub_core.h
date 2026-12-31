@@ -18,6 +18,7 @@ extern "C" {
 #define HUB_APPLET_DIAG     2u
 #define HUB_APPLET_COUNT    3u
 #define HUB_VOL_OSD_MS      1200u
+#define HUB_MONOPOLY_DIM_MS 30000u // 30 s idle dim inside Monopoly; never auto-sleeps
 
 typedef enum {
     HUB_SCREEN_HOME   = 0,
@@ -96,6 +97,8 @@ bool hub_tick(hub_t *hub, uint32_t now_ms);
 bool hub_consume_dirty(hub_t *hub);
 // Returns ms until next one-shot Hub/applet wakeup (OSD expiry or exit-bar start), or -1 if none.
 int32_t hub_next_wakeup_ms(const hub_t *hub, uint32_t now_ms);
+// Returns ms until next idle backlight/sleep transition, or -1 if none (SLEEP or Monopoly DIM).
+int32_t hub_next_power_ms(const hub_t *hub, uint32_t now_ms);
 // Renders active screen (Home or active Applet + overlays) into strip [y0, y1).
 void hub_render_strip(const hub_t *hub, uint32_t now_ms, int y0, int y1,
                       uint16_t *dst, bool swap_bytes);

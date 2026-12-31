@@ -491,73 +491,88 @@ static void test_zh_glyphs_and_bezel_mask(void) {
 
 static void test_power_states_and_wake_swallow(void) {
     hub_t hub;
-    hub_init(&hub, 0, HUB_DEFAULT_VOL_IDX, 0, 1, 2, 3, 4);
+    hub_init(&hub, HUB_APPLET_MONOPOLY, HUB_DEFAULT_VOL_IDX, 0, 1, 2, 3, 4);
     assert(hub.power_state == HUB_PWR_ACTIVE);
     assert(hub_power_backlight_pct(hub.power_state) == 65u);
 
-    // Enter Monopoly and release entering OK press.
     btn_event_t ok_down = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 100000 };
     btn_event_t ok_rel  = { BTN_ID_OK, BTN_EV_RELEASE,    200000 };
     btn_event_t ok_clk  = { BTN_ID_OK, BTN_EV_SHORT_CLICK, 200000 };
     btn_event_t ok_lng  = { BTN_ID_OK, BTN_EV_LONG_PRESS, 600000 };
+    btn_event_t mic_ev  = { BTN_ID_MIC, BTN_EV_MIC_TRIGGER, 700000 };
+
+    // 1. Monopoly stay-awake: dims after 30 s to 25%, never auto-sleeps even after 10 min.
     hub_handle_button(&hub, &ok_down, 100);
     hub_handle_button(&hub, &ok_rel, 150);
-    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == 0);
+    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == HUB_APPLET_MONOPOLY);
     assert(!hub.app_ctx.monopoly.has_rolled);
 
-    // Idle 14.99s -> still ACTIVE; 15s -> DIM (25%).
-    (void)hub_tick(&hub, 15100);
+    (void)hub_tick(&hub, 150 + 29950);
     assert(hub.power_state == HUB_PWR_ACTIVE);
-    (void)hub_tick(&hub, 15150);
+    assert(hub_next_power_ms(&hub, 150 + 29950) > 0);
+    (void)hub_tick(&hub, 150 + HUB_MONOPOLY_DIM_MS);
     assert(hub.power_state == HUB_PWR_DIM);
     assert(hub_power_backlight_pct(hub.power_state) == 25u);
+    assert(hub_next_power_ms(&hub, 150 + HUB_MONOPOLY_DIM_MS) == -1);
 
-    // Pressing OK while DIM immediately restores ACTIVE AND spins right away!
-    hub_handle_button(&hub, &ok_down, 20000);
+    // Still DIM (never SLEEP) after 10 minutes idle!
+    (void)hub_tick(&hub, 150 + 600000u);
+    assert(hub.power_state == HUB_PWR_DIM);
+    assert(hub_next_power_ms(&hub, 150 + 600000u) == -1);
+
+    // Voice/mic trigger while Monopoly DIM after 10 min idle restores 65% and spins immediately.
+    hub_handle_button(&hub, &mic_ev, 150 + 600100u);
     assert(hub.power_state == HUB_PWR_ACTIVE);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
-    hub_handle_button(&hub, &ok_rel, 20050);
-    // Active spin keeps device awake and resets idle timer.
-    assert(hub_tick(&hub, 20200));
-    assert(hub.power_state == HUB_PWR_ACTIVE);
-    // Finish spin + lock_fx (jackpot can last 850ms).
-    (void)hub_tick(&hub, 20600);
+    (void)hub_tick(&hub, 150 + 600600u);
     assert(hub.session_rolls == 1u);
-    (void)hub_tick(&hub, 21600);
+    (void)hub_tick(&hub, 150 + 601600u);
     assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
 
-    // Advance 120s idle -> SLEEP (0%).
-    (void)hub_tick(&hub, 21100 + HUB_IDLE_DIM_MS);
+    // Dim again after 30 s, then pressing OK restores ACTIVE and spins immediately.
+    (void)hub_tick(&hub, 150 + 601600u + HUB_MONOPOLY_DIM_MS);
     assert(hub.power_state == HUB_PWR_DIM);
-    assert(!hub_tick(&hub, 21100 + HUB_IDLE_SLEEP_MS));
+    hub_handle_button(&hub, &ok_down, 150 + 632000u);
+    assert(hub.power_state == HUB_PWR_ACTIVE);
+    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
+    hub_handle_button(&hub, &ok_rel, 150 + 632050u);
+    assert(hub_tick(&hub, 150 + 632200u));
+    assert(hub.power_state == HUB_PWR_ACTIVE);
+    (void)hub_tick(&hub, 150 + 632600u);
+    assert(hub.session_rolls == 2u);
+
+    // 2. Home keeps 3-stage sleep (15 s dim + 2 min sleep) & wake-key swallow guard.
+    hub_init(&hub, HUB_APPLET_MONOPOLY, HUB_DEFAULT_VOL_IDX, 0, 2, 3, 4, 5);
+    assert(hub.screen == HUB_SCREEN_HOME && hub.power_state == HUB_PWR_ACTIVE);
+    (void)hub_tick(&hub, 14950u);
+    assert(hub.power_state == HUB_PWR_ACTIVE);
+    assert(hub_next_power_ms(&hub, 14950u) == 50);
+    (void)hub_tick(&hub, HUB_IDLE_DIM_MS);
+    assert(hub.power_state == HUB_PWR_DIM);
+    assert(hub_next_power_ms(&hub, HUB_IDLE_DIM_MS) == (int32_t)(HUB_IDLE_SLEEP_MS - HUB_IDLE_DIM_MS));
+    assert(!hub_tick(&hub, HUB_IDLE_SLEEP_MS));
     assert(hub.power_state == HUB_PWR_SLEEP);
     assert(hub_power_backlight_pct(hub.power_state) == 0u);
+    assert(hub_next_power_ms(&hub, HUB_IDLE_SLEEP_MS) == -1);
 
-    // Wake press (OK) must wake cleanly AND swallow entire press/click/long/release cycle!
-    uint16_t rolls_before = hub.session_rolls;
-    hub_handle_button(&hub, &ok_down, 200000);
+    // Wake press (OK) wakes cleanly AND swallows entire press/long/click/release cycle!
+    hub_handle_button(&hub, &ok_down, 200000u);
     assert(hub.power_state == HUB_PWR_ACTIVE);
     assert(hub.wake_swallow_btn == (int8_t)BTN_ID_OK);
-    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
-    assert(hub.session_rolls == rolls_before);
-
-    hub_handle_button(&hub, &ok_lng, 200500);
-    hub_handle_button(&hub, &ok_clk, 200600);
-    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_IDLE);
-    hub_handle_button(&hub, &ok_rel, 200700);
+    assert(hub.screen == HUB_SCREEN_HOME);
+    hub_handle_button(&hub, &ok_lng, 200500u);
+    hub_handle_button(&hub, &ok_clk, 200600u);
+    assert(hub.screen == HUB_SCREEN_HOME);
+    hub_handle_button(&hub, &ok_rel, 200700u);
     assert(hub.wake_swallow_btn == -1);
-    assert(hub.session_rolls == rolls_before);
+    assert(hub.screen == HUB_SCREEN_HOME);
 
-    // Subsequent fresh OK tap spins normally; session_rolls increments when locked.
-    hub_handle_button(&hub, &ok_down, 201000);
-    hub_handle_button(&hub, &ok_rel, 201060);
-    assert(hub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
-    assert(hub.session_rolls == rolls_before);
-    (void)hub_tick(&hub, 201550);
-    assert(hub.session_rolls == rolls_before + 1u);
+    // Subsequent fresh OK enters normally.
+    hub_handle_button(&hub, &ok_down, 201000u);
+    hub_handle_button(&hub, &ok_rel, 201060u);
+    assert(hub.screen == HUB_SCREEN_APPLET && hub.active_idx == HUB_APPLET_MONOPOLY);
 
-    // Verify board_diag passive 20Hz polling does NOT prevent dim/sleep.
-    hub_handle_button(&hub, &ok_rel, 201100);
+    // 3. Board Diag passive 20 Hz polling still dims at 15 s and sleeps at 2 min.
     hub_init(&hub, HUB_APPLET_DIAG, HUB_DEFAULT_VOL_IDX, 0, 5, 6, 7, 8);
     hub_handle_button(&hub, &ok_down, 100);
     hub_handle_button(&hub, &ok_rel, 150);
@@ -567,7 +582,17 @@ static void test_power_states_and_wake_swallow(void) {
     assert(!hub_tick(&hub, 120150));
     assert(hub.power_state == HUB_PWR_SLEEP);
 
-    printf("[PASS] 3-stage power SM (65%%->25%%->sleep) & wake-key swallow guard\n");
+    // 4. Order Draw still dims at 15 s and sleeps at 2 min.
+    hub_init(&hub, HUB_APPLET_ORDER, HUB_DEFAULT_VOL_IDX, 0, 9, 10, 11, 12);
+    hub_handle_button(&hub, &ok_down, 100);
+    hub_handle_button(&hub, &ok_rel, 150);
+    assert(hub.active_idx == HUB_APPLET_ORDER);
+    (void)hub_tick(&hub, 150 + HUB_IDLE_DIM_MS);
+    assert(hub.power_state == HUB_PWR_DIM);
+    assert(!hub_tick(&hub, 150 + HUB_IDLE_SLEEP_MS));
+    assert(hub.power_state == HUB_PWR_SLEEP);
+
+    printf("[PASS] power SM (Monopoly stay-awake 30s dim; Home/Order/Diag 15s->2m sleep) & wake-key swallow\n");
 }
 
 static void test_batt_log_ring_and_summary(void) {
