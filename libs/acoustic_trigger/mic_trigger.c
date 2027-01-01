@@ -64,6 +64,7 @@ const char *mic_mode_label_zh(mic_trig_mode_t mode) {
     switch (mode) {
         case MIC_TRIG_SINGLE: return "单拍";
         case MIC_TRIG_DOUBLE: return "双拍";
+        case MIC_TRIG_VOICE:  return "语音";
         case MIC_TRIG_OFF:
         default:              return "关";
     }
@@ -189,7 +190,7 @@ mic_event_t mic_trigger_process(mic_trigger_t *mt, const int16_t *samples,
     uint16_t report_zcr = zcr;
     uint8_t report_tail_pct = mt->status.last_tail_pct;
 
-    if (mt->mode != MIC_TRIG_OFF) {
+    if (mt->mode == MIC_TRIG_SINGLE || mt->mode == MIC_TRIG_DOUBLE) {
         int32_t base_mav = mt->prev_mav[0];
         if (mt->prev_mav[1] < base_mav) base_mav = mt->prev_mav[1];
         if (mt->prev_mav[2] < base_mav) base_mav = mt->prev_mav[2];

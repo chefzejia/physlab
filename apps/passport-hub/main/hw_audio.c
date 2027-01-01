@@ -2,7 +2,11 @@
 #include "board_pins.h"
 #include "hub_types.h"
 #include "hw_i2c_batt.h"
+#include "wake_word.h"
 
+extern const wake_word_model_t g_kw_kaishiyaohao_model;
+
+#include <stdio.h>
 #include <string.h>
 #include "driver/i2s_std.h"
 #include "esp_codec_dev.h"
@@ -40,9 +44,13 @@ static int16_t s_pcm_tx[AUDIO_CHUNK_FRAMES];
 static int16_t s_pcm_rx[AUDIO_CHUNK_FRAMES];
 
 static mic_trigger_t s_mic_det;
+#ifndef PHYSLAB_PCM_DUMP
+static wake_word_t s_wake_det;
+#endif
 static mic_status_t s_mic_status;
 static portMUX_TYPE s_mic_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_speaker_active;
+static volatile bool s_voice_paused = false;
 static volatile bool s_rx_ready;
 static volatile bool s_audio_ready;
 static volatile int s_mic_target_mode = MIC_TRIG_OFF;
@@ -137,10 +145,103 @@ static void audio_task(void *arg) {
     }
 }
 
+#ifdef PHYSLAB_PCM_DUMP
+static int16_t s_dump_pcm[160];
+static char s_dump_line[464];
+
+static void emit_pcm8_packet(uint32_t seq, const int16_t *pcm, uint32_t count) {
+    static const char k_b64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const uint8_t *raw = (const uint8_t *)pcm;
+    const uint32_t raw_len = count * 2u;
+    int pos = snprintf(s_dump_line, sizeof(s_dump_line), "PCM8:%06lu:", (unsigned long)seq);
+    if (pos < 0 || (size_t)pos + ((raw_len + 2u) / 3u) * 4u + 2u > sizeof(s_dump_line)) {
+        return;
+    }
+    for (uint32_t i = 0u; i < raw_len; i += 3u) {
+        uint32_t rem = raw_len - i;
+        uint32_t b0 = raw[i];
+        uint32_t b1 = (rem > 1u) ? raw[i + 1u] : 0u;
+        uint32_t b2 = (rem > 2u) ? raw[i + 2u] : 0u;
+        uint32_t v = (b0 << 16) | (b1 << 8) | b2;
+        s_dump_line[pos++] = k_b64[(v >> 18) & 0x3Fu];
+        s_dump_line[pos++] = k_b64[(v >> 12) & 0x3Fu];
+        s_dump_line[pos++] = (rem > 1u) ? k_b64[(v >> 6) & 0x3Fu] : '=';
+        s_dump_line[pos++] = (rem > 2u) ? k_b64[v & 0x3Fu] : '=';
+    }
+    s_dump_line[pos++] = '\n';
+    (void)fwrite(s_dump_line, 1u, (size_t)pos, stdout);
+    (void)fflush(stdout);
+}
+#else
+static uint32_t voice_isqrt_u32(uint32_t n) {
+    uint32_t res = 0u;
+    uint32_t bit = 1u << 30;
+    while (bit > n) bit >>= 2;
+    while (bit != 0u) {
+        if (n >= res + bit) {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
+static uint8_t voice_mav_to_pct(int32_t mav) {
+    if (mav <= 0) return 0u;
+    uint32_t v = voice_isqrt_u32((uint32_t)mav * 3u);
+    return (v > 100u) ? 100u : (uint8_t)v;
+}
+#endif
+
 static void mic_task(void *arg) {
     (void)arg;
+#ifdef PHYSLAB_PCM_DUMP
+    if (esp_codec_dev_set_in_gain(s_dev, 36.0f) != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "ES8311 set_in_gain(36dB) failed");
+    }
+    ESP_LOGI(TAG, "PHYSLAB_PCM_DUMP active: +36dB 8kHz mono (160 smp/pkt)");
+    uint8_t flush_reads = 6u;
+    int32_t dec_acc = 0;
+    uint8_t dec_cnt = 0u;
+    uint32_t dump_fill = 0u;
+    uint32_t seq = 0u;
+    while (1) {
+        if (esp_codec_dev_read(s_dev, s_pcm_rx, sizeof(s_pcm_rx)) != ESP_CODEC_DEV_OK) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        if (flush_reads > 0u) {
+            flush_reads--;
+            continue;
+        }
+        for (uint32_t i = 0u; i < AUDIO_CHUNK_FRAMES; ++i) {
+            dec_acc += (int32_t)s_pcm_rx[i];
+            dec_cnt++;
+            if (dec_cnt == 3u) {
+                s_dump_pcm[dump_fill++] = (int16_t)(dec_acc / 3);
+                dec_acc = 0;
+                dec_cnt = 0u;
+                if (dump_fill == 160u) {
+                    emit_pcm8_packet(seq++, s_dump_pcm, 160u);
+                    dump_fill = 0u;
+                }
+            }
+        }
+    }
+#else
     mic_trig_mode_t cur_mode = MIC_TRIG_OFF;
+    float cur_gain_db = 18.0f;
     uint8_t flush_reads = 0u;
+    int32_t voice_peak_sc = WAKE_DP_NEG_INF;
+    int32_t voice_pcm_peak = 0;
+    uint32_t voice_eval_cnt = 0u;
+    uint32_t voice_max_eval_us = 0u;
+    int64_t voice_last_log_us = 0;
+    uint8_t voice_level_pct = 0u;
 
     while (1) {
         mic_trig_mode_t target = (mic_trig_mode_t)s_mic_target_mode;
@@ -148,9 +249,18 @@ static void mic_task(void *arg) {
             if (cur_mode != MIC_TRIG_OFF) {
                 cur_mode = MIC_TRIG_OFF;
                 mic_trigger_set_mode(&s_mic_det, MIC_TRIG_OFF);
+                wake_word_reset(&s_wake_det);
+                if (cur_gain_db != 18.0f) {
+                    if (esp_codec_dev_set_in_gain(s_dev, 18.0f) != ESP_CODEC_DEV_OK) {
+                        ESP_LOGW(TAG, "ES8311 set_in_gain(18dB) failed");
+                    }
+                    cur_gain_db = 18.0f;
+                }
+                voice_level_pct = 0u;
                 portENTER_CRITICAL(&s_mic_mux);
                 s_mic_status = s_mic_det.status;
                 s_mic_status.level_pct = 0u;
+                s_mic_status.blanked = false;
                 s_mic_status.pending_second = false;
                 portEXIT_CRITICAL(&s_mic_mux);
             }
@@ -158,13 +268,43 @@ static void mic_task(void *arg) {
             continue;
         }
 
-        if (cur_mode == MIC_TRIG_OFF) {
+        if (cur_mode != target) {
+            mic_trig_mode_t prev_mode = cur_mode;
             cur_mode = target;
-            mic_trigger_init(&s_mic_det, cur_mode);
-            flush_reads = 6u; // Discard full 6-descriptor stale DMA ring after sleep/off.
-        } else if (cur_mode != target) {
-            cur_mode = target;
-            mic_trigger_set_mode(&s_mic_det, cur_mode);
+            if (cur_mode == MIC_TRIG_VOICE) {
+                if (cur_gain_db != 36.0f) {
+                    if (esp_codec_dev_set_in_gain(s_dev, 36.0f) != ESP_CODEC_DEV_OK) {
+                        ESP_LOGW(TAG, "ES8311 set_in_gain(36dB) failed");
+                    }
+                    cur_gain_db = 36.0f;
+                }
+                mic_trigger_set_mode(&s_mic_det, MIC_TRIG_OFF);
+                wake_word_init(&s_wake_det, &g_kw_kaishiyaohao_model);
+                flush_reads = 6u; // Discard 64 ms gain-step / stale DMA transient.
+                voice_peak_sc = WAKE_DP_NEG_INF;
+                voice_pcm_peak = 0;
+                voice_eval_cnt = 0u;
+                voice_max_eval_us = 0u;
+                voice_last_log_us = esp_timer_get_time();
+                voice_level_pct = 0u;
+                ESP_LOGI(TAG, "Mic mode -> VOICE (+36dB, thr=%ld)",
+                         (long)g_kw_kaishiyaohao_model.threshold_q8);
+            } else {
+                if (cur_gain_db != 18.0f) {
+                    if (esp_codec_dev_set_in_gain(s_dev, 18.0f) != ESP_CODEC_DEV_OK) {
+                        ESP_LOGW(TAG, "ES8311 set_in_gain(18dB) failed");
+                    }
+                    cur_gain_db = 18.0f;
+                    flush_reads = 6u;
+                }
+                wake_word_reset(&s_wake_det);
+                if (prev_mode == MIC_TRIG_OFF || prev_mode == MIC_TRIG_VOICE) {
+                    mic_trigger_init(&s_mic_det, cur_mode);
+                    flush_reads = 6u; // Discard full 6-descriptor stale DMA ring after sleep/off/voice.
+                } else {
+                    mic_trigger_set_mode(&s_mic_det, cur_mode);
+                }
+            }
         }
 
         if (esp_codec_dev_read(s_dev, s_pcm_rx, sizeof(s_pcm_rx)) != ESP_CODEC_DEV_OK) {
@@ -173,6 +313,85 @@ static void mic_task(void *arg) {
         }
         if (flush_reads > 0u) {
             flush_reads--;
+            continue;
+        }
+
+        if (cur_mode == MIC_TRIG_VOICE) {
+            int32_t peak = 0;
+            uint32_t sum_abs = 0u;
+            for (uint32_t i = 0u; i < AUDIO_CHUNK_FRAMES; ++i) {
+                int32_t a = (s_pcm_rx[i] < 0) ? -(int32_t)s_pcm_rx[i] : (int32_t)s_pcm_rx[i];
+                if (a > peak) peak = a;
+                sum_abs += (uint32_t)a;
+            }
+            int32_t mav = (int32_t)(sum_abs / AUDIO_CHUNK_FRAMES);
+            uint8_t inst = voice_mav_to_pct(mav);
+            if (inst >= voice_level_pct) voice_level_pct = inst;
+            else if (voice_level_pct > 5u) {
+                uint8_t decayed = (uint8_t)(voice_level_pct - 5u);
+                voice_level_pct = (decayed > inst) ? decayed : inst;
+            } else {
+                voice_level_pct = inst;
+            }
+            if (peak > voice_pcm_peak) voice_pcm_peak = peak;
+
+            uint32_t prev_evals = wake_word_total_evals(&s_wake_det);
+            bool blank = (s_speaker_active || s_voice_paused);
+            int64_t t_feed0 = esp_timer_get_time();
+            bool fired = wake_word_feed_24k(&s_wake_det, s_pcm_rx,
+                                            AUDIO_CHUNK_FRAMES, blank);
+            uint32_t dt_us = (uint32_t)(esp_timer_get_time() - t_feed0);
+            int32_t sc = wake_word_last_score(&s_wake_det);
+            if (wake_word_total_evals(&s_wake_det) > prev_evals) {
+                voice_eval_cnt++;
+                if (sc > voice_peak_sc) voice_peak_sc = sc;
+                if (dt_us > voice_max_eval_us) voice_max_eval_us = dt_us;
+            }
+
+            portENTER_CRITICAL(&s_mic_mux);
+            s_mic_status.level_pct = voice_level_pct;
+            s_mic_status.floor_pct = 0u;
+            s_mic_status.last_mav = (int16_t)(mav > 32767 ? 32767 : mav);
+            s_mic_status.last_peak = (int16_t)(peak > 32767 ? 32767 : peak);
+            s_mic_status.blanked = (blank || s_wake_det.blank_hops > 0u);
+            s_mic_status.pending_second = false;
+            if (fired) s_mic_status.trigger_count++;
+            portEXIT_CRITICAL(&s_mic_mux);
+
+            int64_t now_us = esp_timer_get_time();
+            if (fired) {
+                ESP_LOGI(TAG, "Voice TRIGGER (kaishiyaohao): score=%ld (%.2f) thr=%ld peak=%ld eval_us=%lu",
+                         (long)sc, (double)sc / 256.0,
+                         (long)g_kw_kaishiyaohao_model.threshold_q8,
+                         (long)voice_pcm_peak,
+                         (unsigned long)voice_max_eval_us);
+                if (s_btn_q) {
+                    btn_event_t ev = {
+                        .id = BTN_ID_MIC,
+                        .type = BTN_EV_MIC_TRIGGER,
+                        .timestamp_us = now_us,
+                    };
+                    (void)xQueueSend(s_btn_q, &ev, 0);
+                }
+                voice_peak_sc = WAKE_DP_NEG_INF;
+                voice_pcm_peak = 0;
+                voice_eval_cnt = 0u;
+                voice_max_eval_us = 0u;
+                voice_last_log_us = now_us;
+            } else if ((now_us - voice_last_log_us) >= 1000000LL) {
+                if (voice_eval_cnt > 0u && voice_peak_sc > -6400) {
+                    ESP_LOGI(TAG, "Voice peak(1s): score=%ld (%.2f) thr=%ld pcm_peak=%ld eval_us=%lu",
+                             (long)voice_peak_sc, (double)voice_peak_sc / 256.0,
+                             (long)g_kw_kaishiyaohao_model.threshold_q8,
+                             (long)voice_pcm_peak,
+                             (unsigned long)voice_max_eval_us);
+                }
+                voice_peak_sc = WAKE_DP_NEG_INF;
+                voice_pcm_peak = 0;
+                voice_eval_cnt = 0u;
+                voice_max_eval_us = 0u;
+                voice_last_log_us = now_us;
+            }
             continue;
         }
 
@@ -211,6 +430,7 @@ static void mic_task(void *arg) {
             }
         }
     }
+#endif
 }
 
 esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
@@ -361,7 +581,7 @@ esp_err_t hw_audio_init(uint8_t initial_volume_pct, QueueHandle_t btn_event_q) {
     s_audio_ready = true;
 
     if (s_rx_ready) {
-        ok = xTaskCreate(mic_task, "mic_knock", 3072, NULL, 4, NULL);
+        ok = xTaskCreate(mic_task, "mic_knock", 4096, NULL, 4, NULL);
         if (ok != pdPASS) {
             ESP_LOGW(TAG, "mic_task create failed; running speaker-only");
             s_rx_ready = false;
@@ -415,6 +635,10 @@ void hw_audio_set_volume(uint8_t volume_pct) {
 void hw_audio_set_mic_mode(mic_trig_mode_t mode) {
     if (mode >= MIC_TRIG_COUNT) mode = MIC_TRIG_OFF;
     s_mic_target_mode = (int)mode;
+}
+
+void hw_audio_set_voice_paused(bool paused) {
+    s_voice_paused = paused;
 }
 
 bool hw_audio_get_mic_status(mic_status_t *out) {

@@ -176,7 +176,7 @@ cmd_font() {
 
 cmd_build() {
     ensure_idf
-    (cd "$HUB_DIR" && idf.py build && idf.py size)
+    (cd "$HUB_DIR" && idf.py -DPHYSLAB_PCM_DUMP=0 build && idf.py size)
 }
 
 cmd_flash() {

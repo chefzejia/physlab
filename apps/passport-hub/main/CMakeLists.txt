@@ -4,6 +4,7 @@ idf_component_register(
         "hub_core.c"
         "hub_ui.c"
         "zh_font.c"
+        "kw_kaishiyaohao.c"
         "applets/monopoly_core.c"
         "applets/monopoly_app.c"
         "applets/order_app.c"
@@ -16,6 +17,7 @@ idf_component_register(
     REQUIRES
         fixed_synth
         acoustic_trigger
+        wake_word
         retro_ui
         phys_core
         esp_lcd
@@ -31,3 +33,8 @@ idf_component_register(
         freertos
         log
 )
+
+if(DEFINED PHYSLAB_PCM_DUMP AND PHYSLAB_PCM_DUMP)
+    message(WARNING "PHYSLAB_PCM_DUMP=1 enabled: serial PCM dump build (NOT for production)")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PHYSLAB_PCM_DUMP=1)
+endif()

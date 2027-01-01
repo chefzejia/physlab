@@ -109,12 +109,15 @@ static void test_hub_lifecycle_and_release_isolation(void) {
     assert(hub.app_ctx.monopoly.mode_osd_active);
     assert(hub.prefs_dirty && hub.prefs_dirty_ms == 3100u);
 
-    // Long-press DOWN cycles mic mode: SINGLE -> DOUBLE -> OFF -> SINGLE (also stamps prefs_dirty_ms).
+    // Long-press DOWN cycles mic mode: SINGLE -> DOUBLE -> VOICE -> OFF -> SINGLE (also stamps prefs_dirty_ms).
     hub.prefs_dirty = false;
     btn_event_t ev_down_long = { BTN_ID_DOWN, BTN_EV_LONG_PRESS, 3150000 };
     hub_handle_button(&hub, &ev_down_long, 3150);
     assert(hub.app_ctx.monopoly.mic_mode == MIC_TRIG_DOUBLE && hub.mic_mode_pref == MIC_TRIG_DOUBLE);
     assert(hub.prefs_dirty && hub.prefs_dirty_ms == 3150u);
+    hub_handle_button(&hub, &ev_down_long, 3170);
+    assert(hub.app_ctx.monopoly.mic_mode == MIC_TRIG_VOICE && hub.mic_mode_pref == MIC_TRIG_VOICE);
+    assert(strcmp(mic_mode_label_zh(MIC_TRIG_VOICE), "语音") == 0);
     hub_handle_button(&hub, &ev_down_long, 3180);
     assert(hub.app_ctx.monopoly.mic_mode == MIC_TRIG_OFF && hub.mic_mode_pref == MIC_TRIG_OFF);
     // Acoustic trigger ignored when MIC_TRIG_OFF.
@@ -402,6 +405,7 @@ static void check_string(const char *s) {
 
 static void test_zh_glyphs_and_bezel_mask(void) {
     zh_font_bind(g_zh_glyphs, g_zh_glyph_count);
+    check_string(mic_mode_label_zh(MIC_TRIG_VOICE));
     for (uint8_t i = 0; i < HUB_APPLET_COUNT; ++i) {
         const physlab_applet_t *a = hub_get_applet(i);
         check_string(a->title_zh);
@@ -625,19 +629,38 @@ static void test_mic_trigger_api_boundaries(void) {
     assert(mic_trigger_process(&mt, NULL, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
     assert(mic_trigger_process(&mt, pcm, 0u, false) == MIC_EV_NONE);
 
-    // MIC_TRIG_OFF never triggers even on strong knocks.
-    mic_trigger_init(&mt, MIC_TRIG_OFF);
-    for (int f = 0; f < 30; ++f) {
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
-    }
-    for (int f = 0; f < 8; ++f) {
-        for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) {
-            pcm[i] = (int16_t)(sinf(2.0f * 3.14159265f * 320.0f * (float)(f * (int)MIC_FRAME_SAMPLES + (int)i) / 24000.0f) *
-                               9000.0f * expf(-(float)(f * (int)MIC_FRAME_SAMPLES + (int)i) / 200.0f));
+    // MIC_TRIG_OFF and MIC_TRIG_VOICE never trigger knock detector even on strong knocks.
+    mic_trig_mode_t quiet_modes[2] = { MIC_TRIG_OFF, MIC_TRIG_VOICE };
+    for (int qi = 0; qi < 2; ++qi) {
+        mic_trigger_init(&mt, quiet_modes[qi]);
+        for (int f = 0; f < 30; ++f) {
+            memset(pcm, 0, sizeof(pcm));
+            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
         }
-        assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
+        for (int f = 0; f < 8; ++f) {
+            for (uint32_t i = 0; i < MIC_FRAME_SAMPLES; ++i) {
+                pcm[i] = (int16_t)(sinf(2.0f * 3.14159265f * 320.0f * (float)(f * (int)MIC_FRAME_SAMPLES + (int)i) / 24000.0f) *
+                                   9000.0f * expf(-(float)(f * (int)MIC_FRAME_SAMPLES + (int)i) / 200.0f));
+            }
+            assert(mic_trigger_process(&mt, pcm, MIC_FRAME_SAMPLES, false) == MIC_EV_NONE);
+        }
+        assert(mt.status.trigger_count == 0u);
     }
-    assert(mt.status.trigger_count == 0u);
+
+    // Monopoly accepts BTN_EV_MIC_TRIGGER when mic_mode == MIC_TRIG_VOICE.
+    {
+        hub_t vhub;
+        hub_init(&vhub, HUB_APPLET_MONOPOLY, HUB_DEFAULT_VOL_IDX, 0, 7, 8, 9, 10);
+        hub_set_mic_mode_pref(&vhub, MIC_TRIG_VOICE);
+        btn_event_t ok_down = { BTN_ID_OK, BTN_EV_PRESS_DOWN, 1000 };
+        btn_event_t ok_rel  = { BTN_ID_OK, BTN_EV_RELEASE, 2000 };
+        btn_event_t mic_ev  = { BTN_ID_MIC, BTN_EV_MIC_TRIGGER, 5000 };
+        hub_handle_button(&vhub, &ok_down, 100);
+        hub_handle_button(&vhub, &ok_rel, 150);
+        assert(vhub.app_ctx.monopoly.mic_mode == MIC_TRIG_VOICE);
+        hub_handle_button(&vhub, &mic_ev, 300);
+        assert(vhub.app_ctx.monopoly.spinner.state == SPINNER_STATE_SPINNING);
+    }
 
     // mic_trigger_set_mode clears any pending second-knock state; reset keeps mode and zeroes count.
     mic_trigger_init(&mt, MIC_TRIG_DOUBLE);

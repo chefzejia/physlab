@@ -356,19 +356,29 @@ static void monopoly_render_strip(const void *vctx, const hub_render_ctx_t *rctx
                 ui_draw_triangle_cursor_row(row, y, 199, cy, false, FC_RED, 6);
             }
 
-            // Tiny corner mic badge when acoustic knock mode is enabled (hidden under exit overlay).
+            // Tiny corner mic badge when acoustic mode is enabled (hidden under exit overlay).
             if (ctx->mic_mode != MIC_TRIG_OFF && rctx->exit_hold_progress <= 0.0f &&
                 y >= 67 && y <= 80) {
                 rgb_t mc = (rctx->telemetry.mic_level_pct < 0) ? FC_RED :
                            rctx->telemetry.mic_blanked         ? FC_SLATE_INK :
                            rctx->telemetry.mic_pending_2nd     ? FC_GOLD :
+                           (ctx->mic_mode == MIC_TRIG_VOICE)   ? FC_RED :
                            (ctx->mic_mode == MIC_TRIG_DOUBLE)  ? FC_BLUE : FC_EMERALD;
                 ui_draw_mic_icon_row(row, y, 197, 67, mc);
-                if (ctx->mic_mode == MIC_TRIG_DOUBLE && (y == 79 || y == 80)) {
-                    ui_put_px(row, 197, mc, 255);
-                    ui_put_px(row, 198, mc, 255);
-                    ui_put_px(row, 202, mc, 255);
-                    ui_put_px(row, 203, mc, 255);
+                if (rctx->telemetry.mic_level_pct >= 0 && (y == 79 || y == 80)) {
+                    if (ctx->mic_mode == MIC_TRIG_DOUBLE) {
+                        ui_put_px(row, 197, mc, 255);
+                        ui_put_px(row, 198, mc, 255);
+                        ui_put_px(row, 202, mc, 255);
+                        ui_put_px(row, 203, mc, 255);
+                    } else if (ctx->mic_mode == MIC_TRIG_VOICE) {
+                        ui_put_px(row, 196, mc, 255);
+                        ui_put_px(row, 197, mc, 255);
+                        ui_put_px(row, 199, mc, 255);
+                        ui_put_px(row, 200, mc, 255);
+                        ui_put_px(row, 202, mc, 255);
+                        ui_put_px(row, 203, mc, 255);
+                    }
                 }
             }
         }

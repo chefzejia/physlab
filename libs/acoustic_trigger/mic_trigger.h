@@ -20,7 +20,8 @@ typedef enum {
     MIC_TRIG_OFF    = 0,
     MIC_TRIG_SINGLE = 1,
     MIC_TRIG_DOUBLE = 2,
-    MIC_TRIG_COUNT  = 3
+    MIC_TRIG_VOICE  = 3,
+    MIC_TRIG_COUNT  = 4
 } mic_trig_mode_t;
 
 typedef enum {

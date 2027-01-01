@@ -423,6 +423,7 @@ void app_main(void) {
             if (s_hub.power_state != HUB_PWR_SLEEP) need_redraw = true;
         }
         anim_active = still_anim;
+        hw_audio_set_voice_paused(anim_active);
 
         // Sync 3-stage display hardware transitions (zero stale GRAM flash on wake).
         if (s_hub.power_state != prev_pwr) {
