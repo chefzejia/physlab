@@ -47,11 +47,11 @@ An open-source hardware & physical computing lab organized by **physical carrier
 
 | Project | Target Board | Toolchain | Summary |
 | --- | --- | --- | --- |
-| [`apps/passport-hub`](apps/passport-hub/README.md) *(Chinese)* | FoloToy AI Passport v1 | ESP-IDF `v5.5.3` | Famicom/GBA cream-card single-firmware Hub with **Monopoly Spinner**, **Order Draw** (2–12 players), and **Hardware Diagnostics** |
+| [`apps/passport-hub`](apps/passport-hub/README.md) *(Chinese)* | FoloToy AI Passport v1 | ESP-IDF `v5.5.3` | Famicom/GBA cream-card single-firmware Hub with **Monopoly Spinner** (knock & offline "开始摇号" voice wake-word), **Order Draw** (2–12 players), and **Hardware Diagnostics** |
 
 ### Prebuilt Quick Start (No Toolchain Required)
 
-Download `passport-hub-v0.1.1-esp32c3-merged.bin` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/chefzejia/physlab/releases), connect your device with a data-capable USB-C cable, and flash from `0x0`:
+Download `passport-hub-v0.2.0-esp32c3-merged.bin` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/chefzejia/physlab/releases), connect your device with a data-capable USB-C cable, and flash from `0x0`:
 
 ```bash
 # Verify checksum
@@ -60,7 +60,7 @@ shasum -a 256 -c SHA256SUMS.txt
 # Flash single merged image (macOS: /dev/cu.usbmodem*, Linux: /dev/ttyACM*)
 esptool.py --chip esp32c3 -p <PORT> -b 460800 \
   --before default_reset --after hard_reset \
-  write_flash 0x0 passport-hub-v0.1.1-esp32c3-merged.bin
+  write_flash 0x0 passport-hub-v0.2.0-esp32c3-merged.bin
 ```
 
 ## Supported Hardware
@@ -80,10 +80,12 @@ physlab/
 ├── libs/
 │   ├── fixed_synth/              # Fixed-point polyphonic chiptune SFX synthesizer
 │   ├── acoustic_trigger/         # Single/double knock detector (no FPU required)
+│   ├── wake_word/                # Pure-C99 zero-NN Semi-Markov DP wake-word engine
 │   ├── retro_ui/                 # Row-streaming retro card UI + 1-bit font core
 │   └── phys_core/                # Button debounce, power state machine & battery log
 ├── evals/
-│   └── acoustic/                 # Offline synthetic boundary Eval gate (154 cases)
+│   ├── acoustic/                 # Offline synthetic boundary Eval gate (154 cases)
+│   └── wakeword/                 # Wake-word training, blind Eval & Record-Replay tools
 ├── docs/
 │   └── media/                    # Showcase PNG, animated WebP & 1080p demo MP4
 └── lab                           # Zero-cloud local workbench CLI

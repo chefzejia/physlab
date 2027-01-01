@@ -47,11 +47,11 @@
 
 | 作品 | 目标板卡 | 工具链 | 简介 |
 | --- | --- | --- | --- |
-| [`apps/passport-hub`](apps/passport-hub/README.md) | FoloToy AI Passport 1 代 | ESP-IDF `v5.5.3` | Famicom / GBA 奶油卡片风单固件工具 Hub（内置「大富翁」「抽顺位」与「硬件检测」） |
+| [`apps/passport-hub`](apps/passport-hub/README.md) | FoloToy AI Passport 1 代 | ESP-IDF `v5.5.3` | Famicom / GBA 奶油卡片风单固件工具 Hub（内置「大富翁」敲击与离线「开始摇号」语音唤醒、「抽顺位」与「硬件检测」） |
 
 ### 免环境快速烧录
 
-不想搭建 ESP-IDF 编译环境？前往 [GitHub Releases](https://github.com/chefzejia/physlab/releases) 下载 `passport-hub-v0.1.1-esp32c3-merged.bin` 与 `SHA256SUMS.txt`，用支持数据传输的 USB-C 线连接设备后从 `0x0` 一行烧录：
+不想搭建 ESP-IDF 编译环境？前往 [GitHub Releases](https://github.com/chefzejia/physlab/releases) 下载 `passport-hub-v0.2.0-esp32c3-merged.bin` 与 `SHA256SUMS.txt`，用支持数据传输的 USB-C 线连接设备后从 `0x0` 一行烧录：
 
 ```bash
 # 校验文件完整性
@@ -60,7 +60,7 @@ shasum -a 256 -c SHA256SUMS.txt
 # 烧录单文件合并固件（macOS：/dev/cu.usbmodem*，Linux：/dev/ttyACM*）
 esptool.py --chip esp32c3 -p <PORT> -b 460800 \
   --before default_reset --after hard_reset \
-  write_flash 0x0 passport-hub-v0.1.1-esp32c3-merged.bin
+  write_flash 0x0 passport-hub-v0.2.0-esp32c3-merged.bin
 ```
 
 ## 支持的板卡
@@ -80,10 +80,12 @@ physlab/
 ├── libs/
 │   ├── fixed_synth/              # 定点多声部芯片音效合成器
 │   ├── acoustic_trigger/         # 单/双拍声控检测（无 FPU 需求）
+│   ├── wake_word/                # 纯 C99 零神经网络 Semi-Markov DP 唤醒词引擎
 │   ├── retro_ui/                 # 分条渲染复古卡片 UI 与 1-bit 字库内核
 │   └── phys_core/                # 按键消抖、省电状态机与电池放电环缓存
 ├── evals/
-│   └── acoustic/                 # 离线合成声学边界门禁（154 例）
+│   ├── acoustic/                 # 离线合成声学边界门禁（154 例）
+│   └── wakeword/                 # 唤醒词训练、盲测 Eval 与真机 Record-Replay 工具
 ├── docs/
 │   └── media/                    # 像素预览图、内联动态 WebP 与 1080p 演示 MP4
 └── lab                           # 零云端本地工具台脚本
